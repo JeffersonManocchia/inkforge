@@ -126,7 +126,7 @@
                   <title>{{ n.collapsed ? `展开 ${n.childCount} 个子节点` : '收起子节点' }}</title>
                   <rect
                     :x="nodeW(n.title) - (n.collapsed ? 6 : 4)"
-                    y="-11"
+                    y="9"
                     :width="n.collapsed ? 32 : 22"
                     height="22"
                     rx="11"
@@ -136,7 +136,7 @@
                   />
                   <text
                     :x="nodeW(n.title) + (n.collapsed ? 10 : 7)"
-                    y="4"
+                    y="24"
                     text-anchor="middle"
                     font-size="11"
                     fill="var(--text)"

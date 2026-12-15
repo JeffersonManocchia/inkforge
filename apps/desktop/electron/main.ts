@@ -14,6 +14,16 @@ import { join, dirname } from 'node:path'
 
 let mainWindow: BrowserWindow | null = null
 const childWindows = new Map<string, BrowserWindow>()
+/** 主窗口关闭已通过渲染进程确认（云端同步/直接退出），放行 close 事件。 */
+let forceClose = false
+
+// 开发/自动化调试：通过环境变量开启远程调试端口与软件渲染（需在 app ready 前设置）
+if (process.env.INKFORGE_DEBUG_PORT) {
+  app.commandLine.appendSwitch('remote-debugging-port', process.env.INKFORGE_DEBUG_PORT)
+}
+if (process.env.INKFORGE_DISABLE_GPU === '1') {
+  app.disableHardwareAcceleration()
+}
 
 /**
  * 草稿目录：打包后位于应用安装目录（exe 所在目录）下的 drafts；
@@ -21,6 +31,9 @@ const childWindows = new Map<string, BrowserWindow>()
  * 自动保存写入 drafts/autosave.json，方便用户直接定位与备份。
  */
 function draftsDir(): string {
+  // INKFORGE_DATA_DIR 可把草稿目录指向自定义位置（便携模式 / 自动化测试隔离）
+  const override = process.env.INKFORGE_DATA_DIR
+  if (override) return join(override, 'drafts')
   const base = app.isPackaged ? dirname(app.getPath('exe')) : app.getAppPath()
   return join(base, 'drafts')
 }
@@ -81,6 +94,27 @@ function createWindow(): BrowserWindow {
   })
   win.on('ready-to-show', () => win.show())
   loadRenderer(win)
+  win.on('close', (e) => {
+    if (forceClose) return
+    // 渲染进程异常时直接允许关闭，避免窗口卡死无法退出
+    if (win.webContents.isCrashed()) return
+    // 规则：工作台独立窗口还开着时，不允许关闭主窗口
+    if (childWindows.size > 0) {
+      e.preventDefault()
+      dialog.showMessageBoxSync(win, {
+        type: 'warning',
+        title: '墨铸 · 提示',
+        message: '还有工作台窗口未关闭',
+        detail: '请先关闭大纲 / 思维导图 / 人物 / 取名器 / 灵感随笔等独立窗口，再关闭主窗口。',
+        buttons: ['知道了'],
+        noLink: true,
+      })
+      return
+    }
+    // 交给渲染进程判断是否需要对云端同步做确认；确认后调用 app:quit-now
+    e.preventDefault()
+    win.webContents.send('app:close-requested')
+  })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
@@ -101,6 +135,7 @@ const WINDOW_SPECS: Record<string, ChildWindowSpec> = {
   mindmap: { title: '墨铸 · 思维导图', width: 1240, height: 840, minWidth: 900, minHeight: 600 },
   characters: { title: '墨铸 · 人物与关系图', width: 1360, height: 880, minWidth: 1020, minHeight: 680 },
   names: { title: '墨铸 · 取名器', width: 1120, height: 840, minWidth: 860, minHeight: 620 },
+  notes: { title: '墨铸 · 灵感随笔', width: 1080, height: 800, minWidth: 820, minHeight: 560 },
 }
 
 function openChildWindow(kind: string, theme: string): { ok: boolean; focused?: boolean } {
@@ -121,6 +156,8 @@ function openChildWindow(kind: string, theme: string): { ok: boolean; focused?: 
     backgroundColor: THEME_BG[theme] ?? THEME_BG.light,
     webPreferences: baseWebPreferences(),
   })
+  // 独立工作台窗口不显示应用菜单栏（只保留主窗口的中文菜单）
+  win.removeMenu()
   loadRenderer(win, { win: key, theme: theme || 'light' })
   win.on('closed', () => {
     if (childWindows.get(key) === win) childWindows.delete(key)
@@ -261,11 +298,12 @@ ipcMain.handle('project:load', async () => {
     let file = draftFile()
     // 草稿文件缺失或为空（例如上次异常退出）时，回退读取旧的 userData 存档
     if (!existsSync(file) || statSync(file).size === 0) file = legacyDataFile()
+    if (!existsSync(file)) return { ok: false, data: null, missing: true }
     const raw = await readFile(file, 'utf-8')
-    if (!raw || !raw.trim()) return { ok: false, data: null }
+    if (!raw || !raw.trim()) return { ok: false, data: null, missing: true }
     return { ok: true, data: raw, path: file }
   } catch {
-    return { ok: false, data: null }
+    return { ok: false, data: null, missing: false }
   }
 })
 
@@ -325,19 +363,60 @@ ipcMain.handle('project:drafts-path', () => ({ dir: draftsDir(), file: draftFile
 
 ipcMain.handle('window:open', (_e, kind: string, theme: string) => openChildWindow(kind, theme))
 
+/** 渲染进程确认退出的时机（云端同步确认/直接退出之后）由这里放行主窗口关闭。 */
+ipcMain.handle('app:quit-now', () => {
+  forceClose = true
+  const w = mainWindow
+  if (w && !w.isDestroyed()) w.close()
+  else app.quit()
+  return true
+})
+
+/** 主进程代取远程文本（用于敏感词词库在线更新，绕开渲染进程 CORS）。 */
+ipcMain.handle('net:fetch-text', async (_e, url: string) => {
+  try {
+    const u = new URL(url)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return { ok: false, error: '仅支持 http/https 链接' }
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 12000)
+    try {
+      const res = await fetch(u.toString(), { signal: ctrl.signal, redirect: 'follow' })
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+      const text = await res.text()
+      return { ok: true, text: text.slice(0, 2_000_000) }
+    } finally {
+      clearTimeout(timer)
+    }
+  } catch (err) {
+    return { ok: false, error: String(err) }
+  }
+})
+
 // ------------------------------------------------------------------ 导出 / 导入
 
 /** 导出 docx：渲染进程生成字节数组，主进程弹窗落盘。 */
-ipcMain.handle('export:save-docx', async (_e, bytes: number[], suggestedName: string) => {
+ipcMain.handle('export:save-docx', async (_e, bytes: number[] | Uint8Array, suggestedName: string, directPath?: string) => {
   try {
-    const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
-      title: '导出 Word 文档',
-      defaultPath: suggestedName.endsWith('.docx') ? suggestedName : `${suggestedName}.docx`,
-      filters: [{ name: 'Word 文档', extensions: ['docx'] }],
-    })
-    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
-    await writeFile(result.filePath, Buffer.from(bytes))
-    return { ok: true, path: result.filePath }
+    let filePath = typeof directPath === 'string' && directPath ? directPath : ''
+    // 自动化/无头场景：设置 INKFORGE_EXPORT_DIR 后直接写入该目录，不弹保存框
+    if (!filePath && process.env.INKFORGE_EXPORT_DIR) {
+      const safe = (suggestedName || '墨铸导出').replace(/[\\/:*?"<>|]/g, '_')
+      filePath = join(process.env.INKFORGE_EXPORT_DIR, safe.endsWith('.docx') ? safe : `${safe}.docx`)
+    }
+    if (!filePath) {
+      const result = await dialog.showSaveDialog(mainWindow ?? undefined!, {
+        title: '导出 Word 文档',
+        defaultPath: suggestedName.endsWith('.docx') ? suggestedName : `${suggestedName}.docx`,
+        filters: [{ name: 'Word 文档', extensions: ['docx'] }],
+      })
+      if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+      filePath = result.filePath
+    }
+    if (!bytes || bytes.length < 2) return { ok: false, error: '导出内容为空' }
+    // 目标目录可能尚不存在（首次导出到新建文件夹 / 自动化导出目录）
+    await mkdir(dirname(filePath), { recursive: true })
+    await writeFile(filePath, Buffer.from(bytes as Uint8Array))
+    return { ok: true, path: filePath }
   } catch (err) {
     return { ok: false, error: String(err) }
   }

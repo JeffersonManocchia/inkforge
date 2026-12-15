@@ -1,251 +1,322 @@
 <template>
   <div class="app-shell" :data-theme="theme">
-    <div class="topbar">
-      <span class="brand">墨铸</span>
-      <input class="title-input" :value="store.currentBook?.title || ''" @change="onBookTitle" />
-      <span class="hint">{{ store.currentBook?.author || '' }}</span>
-      <div class="spacer"></div>
-      <button class="btn sm" @click="toggleNight">{{ theme === 'night' ? '☀ 日间' : '☾ 夜间' }}</button>
-      <select v-model="theme" class="btn sm theme-select" title="界面配色">
-        <option value="light">默认</option>
-        <option value="night">夜间</option>
-        <option value="eye">护眼</option>
-        <option value="paper">羊皮纸</option>
-      </select>
-      <button class="btn" @click="store.exportChapter()">导出本章</button>
-      <button class="btn primary" @click="store.exportBook()">导出整书</button>
-    </div>
+    <div v-if="!store.hydrated" class="app-loading">正在载入草稿…</div>
 
-    <div class="main">
-      <aside class="sidebar">
-        <div class="sidebar-head">
-          <span class="section-label">目录</span>
-          <div class="row">
-            <button class="btn sm" @click="onAddVolume" title="新建卷">+ 卷</button>
-            <button class="btn sm" @click="onAddChapterCurrent" title="在当前卷新建章">+ 章</button>
-          </div>
+    <!-- 书架视图 -->
+    <LibraryView
+      v-else-if="view === 'library'"
+      :theme="theme"
+      @update:theme="theme = $event"
+      @open="enterEditor"
+    />
+
+    <!-- 编辑视图 -->
+    <template v-else>
+      <div class="topbar">
+        <button class="btn sm" title="返回书架" @click="view = 'library'">← 书架</button>
+        <span class="brand">墨铸</span>
+        <input class="title-input" :value="store.currentBook?.title || ''" @change="onBookTitle" />
+        <span class="hint">{{ store.currentBook?.author || '' }}</span>
+        <div class="spacer"></div>
+        <button class="btn sm" @click="toggleNight">{{ theme === 'night' ? '☀ 日间' : '☾ 夜间' }}</button>
+        <select v-model="theme" class="btn sm theme-select" title="界面配色">
+          <option value="light">默认</option>
+          <option value="night">夜间</option>
+          <option value="eye">护眼</option>
+          <option value="paper">羊皮纸</option>
+        </select>
+        <button class="btn sm" title="云端同步" @click="openSync">云同步</button>
+        <button class="btn sm" title="把当前章节导出为 Word" @click="doExportChapter">导出本章</button>
+        <button class="btn primary sm" title="把整本书导出为 Word" @click="doExportBook">导出整书</button>
+      </div>
+
+      <div class="tabbar">
+        <div
+          v-for="b in store.openBooks"
+          :key="b.id"
+          class="book-tab"
+          :class="{ active: b.id === store.currentBookId }"
+          :title="b.title"
+          @click="switchTab(b.id)"
+        >
+          <span class="tab-title">{{ b.title }}</span>
+          <span class="tab-close" title="关闭标签（不删除书籍）" @click.stop="closeTab(b.id)">×</span>
         </div>
-        <div class="tree">
-          <template v-for="v in store.currentBook?.volumes || []" :key="v.id">
-            <div class="tree-row volume" @click="toggleVolume(v.id)" @dblclick="onRenameVolume(v)">
-              <span class="caret">{{ collapsedVolumes[v.id] ? '▸' : '▾' }}</span>
-              <span class="vol-title">{{ v.title }}</span>
-              <span class="wc">{{ volWords(v) }}</span>
-              <button class="btn sm add-chapter-btn" title="在本卷新建章节" @click.stop="onAddChapter(v.id)">+章</button>
+        <button class="btn sm tab-add" title="打开书架" @click="view = 'library'">＋ 书架</button>
+        <div class="spacer"></div>
+        <span v-if="store.targetWords" class="hint tab-progress">
+          目标 {{ fmtNum(store.targetWords) }} 字 · 还差 {{ fmtNum(store.remainingWords) }} 字（{{ store.bookProgressPct }}%）
+        </span>
+        <span v-else class="hint tab-progress">未设目标字数</span>
+      </div>
+
+      <div class="main">
+        <aside class="sidebar">
+          <div class="sidebar-head">
+            <span class="section-label">目录</span>
+            <div class="row">
+              <button class="btn sm" title="新建卷" @click="onAddVolume">+ 卷</button>
+              <button class="btn sm" title="在当前卷新建章" @click="onAddChapterCurrent">+ 章</button>
             </div>
-            <template v-if="!collapsedVolumes[v.id]">
-              <div
-                v-for="c in v.chapters"
-                :key="c.id"
-                class="tree-row chapter"
-                :class="{ selected: c.id === store.currentChapterId }"
-                @click="store.currentChapterId = c.id"
-                @dblclick="onRenameChapter(c)"
-              >
-                <span class="chap-title">{{ c.title }}</span>
-                <span class="wc">{{ countWords(c.content) }}</span>
+          </div>
+          <div class="tree">
+            <template v-for="v in store.currentBook?.volumes || []" :key="v.id">
+              <div class="tree-row volume" @click="toggleVolume(v.id)" @dblclick="onRenameVolume(v)">
+                <span class="caret">{{ collapsedVolumes[v.id] ? '▸' : '▾' }}</span>
+                <span class="vol-title">{{ v.title }}</span>
+                <span class="wc">{{ volWords(v) }}</span>
+                <button class="btn sm add-chapter-btn" title="在本卷新建章节" @click.stop="onAddChapter(v.id)">+章</button>
+              </div>
+              <template v-if="!collapsedVolumes[v.id]">
+                <div
+                  v-for="c in v.chapters"
+                  :key="c.id"
+                  class="tree-row chapter"
+                  :class="{ selected: c.id === store.currentChapterId }"
+                  @click="store.currentChapterId = c.id"
+                  @dblclick="onRenameChapter(c)"
+                >
+                  <span class="chap-title">{{ c.title }}</span>
+                  <span class="wc">{{ countWords(c.content) }}</span>
+                  <button class="chap-del" title="删除本章" @click.stop="onDeleteChapter(c)">×</button>
+                </div>
+              </template>
+            </template>
+          </div>
+          <div class="sidebar-foot">
+            <template v-if="store.targetWords">
+              <div class="progress" style="margin-bottom: 5px">
+                <i :style="{ width: store.bookProgressPct + '%' }"></i>
+              </div>
+              <div class="hint">
+                目标 {{ fmtNum(store.targetWords) }} 字 · 已写 {{ fmtNum(store.totalWords) }} 字 · 距目标
+                <b>{{ fmtNum(store.remainingWords) }}</b> 字
               </div>
             </template>
-          </template>
-        </div>
-        <div class="sidebar-head sidebar-foot">
-          <span class="section-label">{{ syncLabel }}</span>
-          <button class="btn sm" @click="openSync">同步</button>
-        </div>
-      </aside>
-
-      <section class="editor-area">
-        <div class="toolbar">
-          <button class="btn sm" @click="formatCurrent">一键排版</button>
-          <label class="hint">预设</label>
-          <select v-model="presetId" class="mini-select">
-            <option v-for="p in store.presets" :key="p.id" :value="p.id">{{ p.name }}</option>
-          </select>
-          <label class="row hint" style="gap:4px">
-            <input type="checkbox" v-model="blankBetween" /> 段间空行
-          </label>
-          <button class="btn sm" @click="findReplaceOpen = true">查找替换</button>
-          <button class="btn sm" @click="lockOpen = true">强制锁定</button>
-          <button class="btn sm" @click="openPresetSettings">排版设置</button>
-          <div class="spacer"></div>
-          <div class="win-launch">
-            <span class="hint">打开</span>
-            <button class="btn sm" @click="openWindow('outline')">大纲</button>
-            <button class="btn sm" @click="openWindow('mindmap')">导图</button>
-            <button class="btn sm" @click="openWindow('characters')">人物</button>
-            <button class="btn sm" @click="openWindow('names')">取名</button>
-            <button class="btn sm" :class="{ active: rightOpen }" @click="rightOpen = !rightOpen">工作台</button>
+            <div v-else class="hint">未设目标字数，可在书架「设置」里预设。</div>
+            <div class="row" style="margin-top: 6px">
+              <span class="hint">{{ syncLabel }}</span>
+              <div class="spacer"></div>
+              <button class="btn sm" @click="openSync">同步</button>
+            </div>
           </div>
-        </div>
+        </aside>
 
-        <div class="editor-wrap">
-          <div class="editor">
-            <textarea
-              ref="editorEl"
-              :value="store.currentChapter?.content || ''"
-              :style="editorStyle"
-              @input="onInput"
-              spellcheck="false"
-              placeholder="在此开始码字……"
-            ></textarea>
+        <section class="editor-area">
+          <div class="toolbar">
+            <button class="btn sm" @click="formatCurrent">一键排版</button>
+            <label class="hint">预设</label>
+            <select v-model="presetId" class="mini-select">
+              <option v-for="p in store.presets" :key="p.id" :value="p.id">{{ p.name }}</option>
+            </select>
+            <label class="row hint" style="gap: 4px">
+              <input type="checkbox" v-model="blankBetween" /> 段间空行
+            </label>
+            <button class="btn sm" @click="openPresetSettings">排版设置</button>
+            <button class="btn sm" @click="findReplaceOpen = true">查找替换</button>
+            <button class="btn sm" @click="lockOpen = true">强制锁定</button>
+            <span class="toolbar-sep"></span>
+            <button class="btn sm" @click="openWindow('notes')">灵感随笔</button>
+            <button class="btn sm" @click="sensitiveOpen = true">敏感词</button>
+            <button class="btn sm" @click="historyOpen = true">时光机</button>
+            <button class="btn sm" :class="{ active: pomoOpen }" @click="pomoOpen = !pomoOpen">番茄钟</button>
+            <button class="btn sm" @click="feeOpen = true">稿费预测</button>
+            <span class="toolbar-sep"></span>
+            <div class="win-launch">
+              <span class="hint">打开</span>
+              <button class="btn sm" @click="openWindow('outline')">大纲</button>
+              <button class="btn sm" @click="openWindow('mindmap')">导图</button>
+              <button class="btn sm" @click="openWindow('characters')">人物</button>
+              <button class="btn sm" @click="openWindow('names')">取名</button>
+              <button class="btn sm" :class="{ active: rightOpen }" @click="rightOpen = !rightOpen">工作台</button>
+            </div>
           </div>
 
-          <aside class="right-panel" :class="{ open: rightOpen }">
-            <div class="inner">
-              <div class="panel-head">
-                <span class="section-label">工作台预览</span>
-                <span class="hint">点击卡片打开窗口编辑</span>
-              </div>
-              <div class="panel-body previews">
-                <div class="preview-card" @click="openWindow('outline')">
-                  <div class="preview-head"><b>大纲</b><span class="hint">编辑窗口 ↗</span></div>
-                  <div v-if="outlinePreview.length" class="preview-tree">
-                    <div
-                      v-for="r in outlinePreview"
-                      :key="r.id"
-                      class="pv-row"
-                      :style="{ paddingLeft: `${r.depth * 12}px` }"
+          <div class="editor-wrap">
+            <div class="editor">
+              <RichEditor
+                ref="richRef"
+                :content-style="editorStyle"
+                placeholder="在此开始码字……"
+                @change="onEditorChange"
+              />
+            </div>
+
+            <aside class="right-panel" :class="{ open: rightOpen }">
+              <div class="inner">
+                <div class="panel-head">
+                  <span class="section-label">工作台预览</span>
+                  <span class="hint">点击卡片打开独立窗口编辑</span>
+                </div>
+                <div class="panel-body previews">
+                  <div class="preview-card" @click="openWindow('outline')">
+                    <div class="preview-head"><b>大纲</b><span class="hint">编辑窗口 ↗</span></div>
+                    <div v-if="outlinePreview.length" class="preview-tree">
+                      <div
+                        v-for="r in outlinePreview"
+                        :key="r.id"
+                        class="pv-row"
+                        :style="{ paddingLeft: `${r.depth * 12}px` }"
+                      >
+                        <span class="pv-dot"></span>{{ r.title }}
+                      </div>
+                    </div>
+                    <div v-else class="hint">暂无大纲节点，点击打开大纲窗口创建。</div>
+                  </div>
+
+                  <div class="preview-card" @click="openWindow('mindmap')">
+                    <div class="preview-head"><b>思维导图</b><span class="hint">编辑窗口 ↗</span></div>
+                    <svg
+                      v-if="mindPreview.nodes.length"
+                      class="preview-svg"
+                      :viewBox="`0 0 ${Math.max(mindPreview.width, 160)} ${Math.max(mindPreview.height, 80)}`"
+                      preserveAspectRatio="xMidYMid meet"
                     >
-                      <span class="pv-dot"></span>{{ r.title }}
+                      <path
+                        v-for="(e, i) in mindPreview.edges"
+                        :key="i"
+                        :d="mindEdge(e.from, e.to)"
+                        fill="none"
+                        stroke="var(--border)"
+                        stroke-width="1.6"
+                      />
+                      <rect
+                        v-for="n in mindPreview.nodes"
+                        :key="n.id"
+                        :x="n.x"
+                        :y="n.y - 9"
+                        :width="mindW(n.title)"
+                        height="18"
+                        rx="4"
+                        fill="var(--accent-soft)"
+                        stroke="var(--border)"
+                      />
+                      <text
+                        v-for="n in mindPreview.nodes"
+                        :key="n.id + 't'"
+                        :x="n.x + 5"
+                        :y="n.y + 4"
+                        font-size="10"
+                        fill="var(--text)"
+                      >{{ shortTitle(n.title, 6) }}</text>
+                    </svg>
+                    <div v-else class="hint">暂无导图节点。</div>
+                  </div>
+
+                  <div class="preview-card" @click="openWindow('characters')">
+                    <div class="preview-head"><b>人物与关系图</b><span class="hint">编辑窗口 ↗</span></div>
+                    <div v-if="store.bookCharacters.length" class="row wrap">
+                      <span
+                        v-for="c in sortedPreviewCharacters.slice(0, 8)"
+                        :key="c.id"
+                        class="chip"
+                        :style="{ borderColor: c.color }"
+                      >{{ c.name }}<template v-if="c.importance"> · {{ c.importance }}</template></span>
+                      <span class="hint" style="width: 100%">
+                        {{ store.bookCharacters.length }} 位人物 · {{ store.bookRelations.length }} 条关系
+                      </span>
+                    </div>
+                    <div v-else class="hint">暂无人物，点击打开人物窗口添加卡片与关系。</div>
+                    <svg
+                      v-if="charPreview.nodes.length"
+                      class="preview-svg"
+                      viewBox="0 0 1000 680"
+                      preserveAspectRatio="xMidYMid meet"
+                    >
+                      <line
+                        v-for="e in charPreview.edges"
+                        :key="e.id"
+                        :x1="charPos(e.from).x"
+                        :y1="charPos(e.from).y"
+                        :x2="charPos(e.to).x"
+                        :y2="charPos(e.to).y"
+                        stroke="var(--border)"
+                        stroke-width="3"
+                      />
+                      <circle
+                        v-for="n in charPreview.nodes"
+                        :key="n.id"
+                        :cx="n.x"
+                        :cy="n.y"
+                        :r="n.radius"
+                        :fill="n.color"
+                      />
+                      <text
+                        v-for="n in charPreview.nodes"
+                        :key="n.id + 't'"
+                        :x="n.x"
+                        :y="n.y + 8"
+                        text-anchor="middle"
+                        font-size="22"
+                        fill="#fff"
+                      >{{ n.name.slice(0, 2) }}</text>
+                    </svg>
+                  </div>
+
+                  <div class="preview-card" @click="openWindow('names')">
+                    <div class="preview-head"><b>取名器</b><span class="hint">编辑窗口 ↗</span></div>
+                    <div v-if="store.recentNames.length" class="row wrap">
+                      <span v-for="n in store.recentNames.slice(0, 6)" :key="n.full" class="chip">{{ n.full }}</span>
+                    </div>
+                    <div v-else-if="store.favoriteNames.length" class="row wrap">
+                      <span v-for="n in store.favoriteNames.slice(0, 6)" :key="n.full" class="chip">{{ n.full }}</span>
+                    </div>
+                    <div v-else class="hint">
+                      人物、地名、势力、招式、装备、天材地宝取名，点击打开取名器。
+                    </div>
+                    <div v-if="store.favoriteNames.length" class="hint" style="margin-top: 4px">
+                      已收藏 {{ store.favoriteNames.length }} 个名字
                     </div>
                   </div>
-                  <div v-else class="hint">暂无大纲节点，点击打开大纲窗口创建。</div>
-                </div>
 
-                <div class="preview-card" @click="openWindow('mindmap')">
-                  <div class="preview-head"><b>思维导图</b><span class="hint">编辑窗口 ↗</span></div>
-                  <svg
-                    v-if="mindPreview.nodes.length"
-                    class="preview-svg"
-                    :viewBox="`0 0 ${Math.max(mindPreview.width, 160)} ${Math.max(mindPreview.height, 80)}`"
-                    preserveAspectRatio="xMidYMid meet"
-                  >
-                    <path
-                      v-for="(e, i) in mindPreview.edges"
-                      :key="i"
-                      :d="mindEdge(e.from, e.to)"
-                      fill="none"
-                      stroke="var(--border)"
-                      stroke-width="1.6"
-                    />
-                    <rect
-                      v-for="n in mindPreview.nodes"
-                      :key="n.id"
-                      :x="n.x"
-                      :y="n.y - 9"
-                      :width="mindW(n.title)"
-                      height="18"
-                      rx="4"
-                      fill="var(--accent-soft)"
-                      stroke="var(--border)"
-                    />
-                    <text
-                      v-for="n in mindPreview.nodes"
-                      :key="n.id + 't'"
-                      :x="n.x + 5"
-                      :y="n.y + 4"
-                      font-size="10"
-                      fill="var(--text)"
-                    >{{ shortTitle(n.title, 6) }}</text>
-                  </svg>
-                  <div v-else class="hint">暂无导图节点。</div>
-                </div>
-
-                <div class="preview-card" @click="openWindow('characters')">
-                  <div class="preview-head"><b>人物与关系图</b><span class="hint">编辑窗口 ↗</span></div>
-                  <div v-if="store.characters.length" class="row wrap">
-                    <span
-                      v-for="c in sortedPreviewCharacters.slice(0, 8)"
-                      :key="c.id"
-                      class="chip"
-                      :style="{ borderColor: c.color }"
-                    >{{ c.name }}<template v-if="c.importance"> · {{ c.importance }}</template></span>
-                    <span class="hint" style="width: 100%">
-                      {{ store.characters.length }} 位人物 · {{ store.relations.length }} 条关系
-                    </span>
-                  </div>
-                  <div v-else class="hint">暂无人物，点击打开人物窗口添加卡片与关系。</div>
-                  <svg
-                    v-if="charPreview.nodes.length"
-                    class="preview-svg"
-                    viewBox="0 0 1000 680"
-                    preserveAspectRatio="xMidYMid meet"
-                  >
-                    <line
-                      v-for="e in charPreview.edges"
-                      :key="e.id"
-                      :x1="charPos(e.from).x"
-                      :y1="charPos(e.from).y"
-                      :x2="charPos(e.to).x"
-                      :y2="charPos(e.to).y"
-                      stroke="var(--border)"
-                      stroke-width="3"
-                    />
-                    <circle
-                      v-for="n in charPreview.nodes"
-                      :key="n.id"
-                      :cx="n.x"
-                      :cy="n.y"
-                      :r="n.radius"
-                      :fill="n.color"
-                    />
-                    <text
-                      v-for="n in charPreview.nodes"
-                      :key="n.id + 't'"
-                      :x="n.x"
-                      :y="n.y + 8"
-                      text-anchor="middle"
-                      font-size="22"
-                      fill="#fff"
-                    >{{ n.name.slice(0, 2) }}</text>
-                  </svg>
-                </div>
-
-                <div class="preview-card" @click="openWindow('names')">
-                  <div class="preview-head"><b>取名器</b><span class="hint">编辑窗口 ↗</span></div>
-                  <div v-if="store.recentNames.length" class="row wrap">
-                    <span v-for="n in store.recentNames.slice(0, 6)" :key="n.full" class="chip">{{ n.full }}</span>
-                  </div>
-                  <div v-else-if="store.favoriteNames.length" class="row wrap">
-                    <span v-for="n in store.favoriteNames.slice(0, 6)" :key="n.full" class="chip">{{ n.full }}</span>
-                  </div>
-                  <div v-else class="hint">
-                    人物、地名、势力、招式、装备、天材地宝取名，点击打开取名器。
-                  </div>
-                  <div v-if="store.favoriteNames.length" class="hint" style="margin-top:4px">
-                    已收藏 {{ store.favoriteNames.length }} 个名字
+                  <div class="preview-card" @click="openWindow('notes')">
+                    <div class="preview-head"><b>灵感随笔</b><span class="hint">编辑窗口 ↗</span></div>
+                    <div v-if="store.bookInspirations.length" class="col" style="gap: 4px">
+                      <div v-for="n in store.bookInspirations.slice(0, 4)" :key="n.id" class="pv-row">
+                        <span class="pv-dot"></span>{{ n.title || '无标题灵感' }}
+                      </div>
+                      <span class="hint">共 {{ store.bookInspirations.length }} 条</span>
+                    </div>
+                    <div v-else class="hint">随手记下设定、桥段或一句话，按书归类保存。</div>
                   </div>
                 </div>
               </div>
-            </div>
-          </aside>
-        </div>
+            </aside>
+          </div>
 
-        <div class="statusbar">
-          <span>全书 <b>{{ store.totalWords }}</b> 字</span>
-          <span>本章 <b>{{ store.chapterWords }}</b> 字</span>
-          <span>本次 <b>{{ live.sessionChars }}</b> 字</span>
-          <span>速度 <b>{{ live.speed }}</b> 字/分</span>
-          <span>码字 <b>{{ fmtDuration(live.activeMs) }}</b></span>
-          <span>空闲 <b>{{ fmtDuration(live.idleMs) }}</b></span>
-          <div class="spacer"></div>
-          <span
-            class="autosave"
-            :class="store.autoSaveState"
-            :title="store.autoSavePath ? `保存位置：${store.autoSavePath}` : ''"
-          >{{ autoSaveText }}</span>
-          <span><i class="dot" :class="store.syncState"></i>{{ store.statusText }}</span>
-          <span>{{ clock }}</span>
-        </div>
-      </section>
-    </div>
+          <div class="statusbar">
+            <span>全书 <b>{{ store.totalWords }}</b> 字</span>
+            <span v-if="store.targetWords">
+              目标 <b>{{ fmtNum(store.targetWords) }}</b> 字 · 距目标 <b>{{ fmtNum(store.remainingWords) }}</b> 字（{{ store.bookProgressPct }}%）
+            </span>
+            <span v-else>未设目标字数</span>
+            <span>本章 <b>{{ store.chapterWords }}</b> 字</span>
+            <span>本次 <b>{{ live.sessionChars }}</b> 字</span>
+            <span>速度 <b>{{ live.speed }}</b> 字/分</span>
+            <span>码字 <b>{{ fmtDuration(live.activeMs) }}</b></span>
+            <div class="spacer"></div>
+            <span
+              class="autosave"
+              :class="store.autoSaveState"
+              :title="store.autoSavePath ? `保存位置：${store.autoSavePath}` : ''"
+            >{{ autoSaveText }}</span>
+            <span><i class="dot" :class="store.syncState"></i>{{ store.statusText }}</span>
+            <span>{{ clock }}</span>
+          </div>
+        </section>
+      </div>
+    </template>
 
+    <!-- 番茄钟浮窗：v-show 保持计时状态 -->
+    <PomodoroPanel v-show="pomoOpen && view === 'editor'" @close="pomoOpen = false" />
+
+    <!-- 查找替换 -->
     <div v-if="findReplaceOpen" class="modal-mask" @click.self="findReplaceOpen = false">
       <div class="modal">
         <h3>查找替换（本章）</h3>
         <div class="field"><label>查找</label><input v-model="findText" /></div>
         <div class="field"><label>替换为</label><input v-model="replaceText" /></div>
-        <div class="hint" v-if="findText">匹配 {{ matchCount }} 处</div>
+        <div v-if="findText" class="hint">匹配 {{ matchCount }} 处</div>
         <div class="actions">
           <button class="btn" @click="findReplaceOpen = false">取消</button>
           <button class="btn primary" @click="doReplaceAll">全部替换</button>
@@ -253,6 +324,7 @@
       </div>
     </div>
 
+    <!-- 强制锁定 -->
     <div v-if="lockOpen" class="modal-mask" @click.self="lockOpen = false">
       <div class="modal">
         <h3>强制锁定</h3>
@@ -274,6 +346,7 @@
       </div>
     </div>
 
+    <!-- 排版设置 -->
     <div v-if="presetOpen" class="modal-mask" @click.self="presetOpen = false">
       <div class="modal" style="width: 480px">
         <h3>排版设置（另存为自定义预设）</h3>
@@ -319,13 +392,16 @@
       </div>
     </div>
 
+    <!-- 云端同步 -->
     <div v-if="syncOpen" class="modal-mask" @click.self="syncOpen = false">
-      <div class="modal">
+      <div class="modal" style="width: 460px">
         <h3>云端同步</h3>
         <div v-if="store.syncUser" class="card">
           <div class="row">
             <span class="chip">{{ store.syncUser.name || store.syncUser.id.slice(0, 8) }}</span>
             <span class="hint">已登录云端</span>
+            <div class="spacer"></div>
+            <span v-if="store.lastCloudSyncAt" class="hint">上次同步 {{ fmtDateTime(store.lastCloudSyncAt) }}</span>
           </div>
         </div>
         <div v-else class="hint" style="line-height: 1.7; margin-bottom: 10px">
@@ -336,8 +412,12 @@
             登录云端账号
           </button>
           <template v-else>
-            <button class="btn primary" @click="doCloudPushBook">上传整书到云端</button>
-            <button class="btn" @click="doCloudSyncChapter">同步当前章节</button>
+            <button class="btn primary" :disabled="store.syncState === 'syncing'" @click="doCloudPushBook">
+              上传整书到云端
+            </button>
+            <button class="btn" :disabled="store.syncState === 'syncing'" @click="doCloudSyncChapter">
+              同步当前章节
+            </button>
             <button class="btn sm" @click="doCloudSignOut">退出登录</button>
           </template>
         </div>
@@ -352,12 +432,39 @@
       </div>
     </div>
 
+    <!-- 关闭前云端同步确认 -->
+    <div v-if="closeDialog" class="modal-mask">
+      <div class="modal" style="width: 440px">
+        <h3>退出前是否同步到云端？</h3>
+        <div class="hint" style="line-height: 1.8">
+          检测到本地有尚未同步到云端的修改
+          <template v-if="store.lastCloudSyncAt">（上次同步：{{ fmtDateTime(store.lastCloudSyncAt) }}）</template>。<br />
+          先上传整书再退出，可以避免换设备后看不到最新稿子。
+        </div>
+        <div v-if="closeMsg" class="hint" style="color: var(--danger); margin-top: 8px">{{ closeMsg }}</div>
+        <div class="actions">
+          <button class="btn" :disabled="closingBusy" @click="cancelClose">取消</button>
+          <button class="btn danger" :disabled="closingBusy" @click="quitDirect">直接退出</button>
+          <button class="btn primary" :disabled="closingBusy" @click="quitAfterSync">
+            {{ closingBusy ? '正在同步…' : '先同步再退出' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新功能弹窗 -->
+    <HistoryDialog v-if="historyOpen" @close="historyOpen = false" @restored="onHistoryRestored" />
+    <SensitiveDialog v-if="sensitiveOpen" @close="sensitiveOpen = false" />
+    <FeeDialog v-if="feeOpen" @close="feeOpen = false" />
+
     <LoginDialog v-if="loginOpen" @close="loginOpen = false" @logged-in="onLoggedIn" />
+
+    <div v-if="toastMsg" class="toast" :class="{ err: toastErr }" :title="toastMsg">{{ toastMsg }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch, type CSSProperties } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type CSSProperties } from 'vue'
 import {
   countChineseWords,
   StatsTracker,
@@ -372,6 +479,12 @@ import {
 } from '@inkforge/core'
 import { useStore } from './store'
 import LoginDialog from './components/LoginDialog.vue'
+import LibraryView from './components/LibraryView.vue'
+import RichEditor from './components/RichEditor.vue'
+import HistoryDialog from './components/HistoryDialog.vue'
+import SensitiveDialog from './components/SensitiveDialog.vue'
+import PomodoroPanel from './components/PomodoroPanel.vue'
+import FeeDialog from './components/FeeDialog.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const store = useStore()
@@ -397,8 +510,10 @@ function toggleNight() {
   theme.value = theme.value === 'night' ? 'light' : 'night'
 }
 
+/** 当前视图：书架 / 编辑。默认进书架，打开书籍后进入编辑页。 */
+const view = ref<'library' | 'editor'>('library')
+const richRef = ref<InstanceType<typeof RichEditor> | null>(null)
 const rightOpen = ref(false)
-const editorEl = ref<HTMLTextAreaElement | null>(null)
 const collapsedVolumes = reactive<Record<string, boolean>>({})
 const clock = ref('')
 
@@ -437,6 +552,24 @@ const presetOpen = ref(false)
 const draftPreset = reactive<FormatPreset>({ ...store.presets[0] })
 const syncOpen = ref(false)
 const loginOpen = ref(false)
+const historyOpen = ref(false)
+const sensitiveOpen = ref(false)
+const pomoOpen = ref(false)
+const feeOpen = ref(false)
+
+const closeDialog = ref(false)
+const closingBusy = ref(false)
+const closeMsg = ref('')
+
+const toastMsg = ref('')
+const toastErr = ref(false)
+let toastMsgTimer: ReturnType<typeof setTimeout> | undefined
+function toast(msg: string, err = false) {
+  if (toastMsgTimer) clearTimeout(toastMsgTimer)
+  toastErr.value = err
+  toastMsg.value = msg
+  toastMsgTimer = setTimeout(() => (toastMsg.value = ''), 5000)
+}
 
 const autoSaveText = computed(() => {
   if (store.autoSaveState === 'saving') return '自动保存中…'
@@ -458,6 +591,14 @@ const syncLabel = computed(
 function fmtTime(ts: number) {
   return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
 }
+function fmtDateTime(ts: number) {
+  const d = new Date(ts)
+  const p = (x: number) => String(x).padStart(2, '0')
+  return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+function fmtNum(n: number) {
+  return Math.round(n).toLocaleString('zh-CN')
+}
 function countWords(t: string) {
   return countChineseWords(t)
 }
@@ -467,9 +608,30 @@ function volWords(v: Volume) {
 function toggleVolume(id: string) {
   collapsedVolumes[id] = !collapsedVolumes[id]
 }
+
+function enterEditor() {
+  view.value = 'editor'
+  void nextTick(() => richRef.value?.reload())
+}
+
+function switchTab(id: string) {
+  if (id === store.currentBookId) return
+  store.openBook(id)
+}
+function closeTab(id: string) {
+  store.closeBookTab(id)
+  if (!store.currentBook) view.value = 'library'
+}
+watch(
+  () => store.currentBookId,
+  (id) => {
+    if (!id && view.value === 'editor') view.value = 'library'
+  }
+)
+
 function onBookTitle(e: Event) {
-  if (store.currentBook) store.currentBook.title = (e.target as HTMLInputElement).value
-  store.persist()
+  if (!store.currentBook) return
+  store.updateBook(store.currentBook.id, { title: (e.target as HTMLInputElement).value.trim() || '未命名书籍' })
 }
 function onAddVolume() {
   store.addVolume()
@@ -481,6 +643,7 @@ function onRenameVolume(v: Volume) {
 function onAddChapter(volumeId: string) {
   collapsedVolumes[volumeId] = false
   store.addChapter(volumeId)
+  void nextTick(() => richRef.value?.reload())
 }
 function onAddChapterCurrent() {
   if (!store.currentBook) return
@@ -494,10 +657,14 @@ function onRenameChapter(c: Chapter) {
   const name = window.prompt('章节标题', c.title)
   if (name) store.renameChapter(c.id, name)
 }
-function onInput(e: Event) {
-  const v = (e.target as HTMLTextAreaElement).value
-  store.updateContent(v)
-  tracker.update(v)
+function onDeleteChapter(c: Chapter) {
+  if (!window.confirm(`确定删除章节「${c.title}」吗？\n本章内容（${countWords(c.content)} 字）将被删除，此操作不可撤销。`)) return
+  store.deleteChapter(c.id)
+  void nextTick(() => richRef.value?.reload())
+}
+
+function onEditorChange(plain: string) {
+  tracker.update(plain)
   refreshLive()
 }
 function refreshLive() {
@@ -517,6 +684,8 @@ function formatCurrent() {
   store.formatCurrent(presetId.value, blankBetween.value)
   tracker = new StatsTracker(store.currentChapter?.content || '')
   refreshLive()
+  richRef.value?.reload()
+  toast('已按当前预设一键排版，排版前内容已存入时光机')
 }
 function openPresetSettings() {
   const p = currentPreset.value ?? store.presets[0]
@@ -542,12 +711,16 @@ function savePreset() {
   store.addPreset(p)
   presetId.value = p.id
   presetOpen.value = false
+  toast(`已保存自定义预设「${p.name}」`)
 }
 function doReplaceAll() {
   const c = store.currentChapter
   if (!c || !findText.value) return
+  const count = matchCount.value
   store.updateContent(c.content.split(findText.value).join(replaceText.value))
   findReplaceOpen.value = false
+  void nextTick(() => richRef.value?.reload())
+  toast(`已替换 ${count} 处`)
 }
 function startLock() {
   lock.active = true
@@ -563,10 +736,33 @@ function checkLock() {
   if (gained >= lockChars.value || mins >= lockMinutes.value) {
     lock.active = false
     store.setSync('success', '锁定目标达成')
+    toast('锁定目标已达成，已自动解除')
   }
 }
 
-// ---- 工作台预览（只读展示） ----
+// ---- 导出 ----
+async function doExportChapter() {
+  await store.flushPersist()
+  const r = await store.exportChapter(presetId.value)
+  if (r.canceled) return
+  if (r.ok) toast(`已导出本章 Word：${r.path || ''}`)
+  else {
+    toast(`导出本章失败：${r.error || '未知错误'}`, true)
+    window.alert(`导出本章失败：${r.error || '未知错误'}`)
+  }
+}
+async function doExportBook() {
+  await store.flushPersist()
+  const r = await store.exportBook(presetId.value)
+  if (r.canceled) return
+  if (r.ok) toast(`已导出整书 Word：${r.path || ''}`)
+  else {
+    toast(`导出整书失败：${r.error || '未知错误'}`, true)
+    window.alert(`导出整书失败：${r.error || '未知错误'}`)
+  }
+}
+
+// ---- 工作台预览（只读展示，按当前书过滤） ----
 const outlinePreview = computed(() => {
   const out: Array<{ id: string; title: string; depth: number }> = []
   const walk = (nodes: OutlineNode[], depth: number) => {
@@ -576,11 +772,11 @@ const outlinePreview = computed(() => {
       if (!n.collapsed && n.children?.length) walk(n.children, depth + 1)
     }
   }
-  walk(buildTree(store.outlines), 0)
+  walk(buildTree(store.bookOutlines), 0)
   return out
 })
 const mindPreview = computed(() =>
-  layoutMindmap(store.outlines, { colWidth: 150, rowHeight: 34, originX: 12, originY: 16 })
+  layoutMindmap(store.bookOutlines, { colWidth: 150, rowHeight: 34, originX: 12, originY: 16 })
 )
 function mindW(title: string) {
   return Math.max(26, Math.min(64, title.length * 9 + 10))
@@ -600,14 +796,14 @@ function mindEdge(from: string, to: string) {
   return `M ${x1} ${y1} C ${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`
 }
 const charPreview = computed(() =>
-  layoutGraph(store.characters, store.relations, { cx: 500, cy: 340, radius: 220, iterations: 40 })
+  layoutGraph(store.bookCharacters, store.bookRelations, { cx: 500, cy: 340, radius: 220, iterations: 40 })
 )
-const sortedPreviewCharacters = computed(() => sortCharactersByImportance(store.characters))
+const sortedPreviewCharacters = computed(() => sortCharactersByImportance(store.bookCharacters))
 function charPos(id: string) {
   return charPreview.value.nodes.find((n) => n.id === id) ?? { x: 0, y: 0 }
 }
 
-async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names') {
+async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names' | 'notes') {
   await store.flushPersist()
   await window.inkforge?.openWindow(kind, theme.value)
 }
@@ -622,13 +818,71 @@ async function onLoggedIn() {
 async function doCloudPushBook() {
   const r = await store.cloudPushBook()
   if (!r.ok) window.alert(`同步失败：${r.error}`)
+  else toast('整书已同步到云端')
 }
 async function doCloudSyncChapter() {
   const r = await store.cloudSyncChapter()
   if (!r.ok) window.alert(`同步失败：${r.error}`)
+  else {
+    void nextTick(() => richRef.value?.reload())
+    tracker = new StatsTracker(store.currentChapter?.content || '')
+    refreshLive()
+    toast('当前章节已与云端同步')
+  }
 }
 async function doCloudSignOut() {
   await store.cloudSignOut()
+}
+
+function onHistoryRestored() {
+  richRef.value?.reload()
+  tracker = new StatsTracker(store.currentChapter?.content || '')
+  refreshLive()
+  toast('已恢复到所选历史版本，恢复前内容已自动存为快照')
+}
+
+// ---- 关闭确认（独立工作台开着时由主进程拦截，不走到这里）----
+async function onCloseRequested() {
+  if (closeDialog.value) return
+  await store.flushPersist()
+  if (store.syncUser && store.hasUnsyncedChanges) {
+    closeMsg.value = ''
+    closeDialog.value = true
+    return
+  }
+  store.flushPersistSync()
+  await window.inkforge?.quitNow()
+}
+function cancelClose() {
+  closeDialog.value = false
+  closeMsg.value = ''
+}
+async function quitDirect() {
+  closingBusy.value = true
+  closeMsg.value = ''
+  try {
+    store.flushPersistSync()
+    await window.inkforge?.quitNow()
+  } finally {
+    closingBusy.value = false
+  }
+}
+async function quitAfterSync() {
+  closingBusy.value = true
+  closeMsg.value = ''
+  try {
+    const r = await store.cloudPushBook()
+    if (r.ok) {
+      store.flushPersistSync()
+      await window.inkforge?.quitNow()
+    } else {
+      closeMsg.value = `同步失败：${r.error || '未知错误'}，可选择「直接退出」或「取消」后重试。`
+    }
+  } catch (err) {
+    closeMsg.value = `同步失败：${String(err)}`
+  } finally {
+    closingBusy.value = false
+  }
 }
 
 function flushDraft() {
@@ -652,6 +906,7 @@ watch(
 )
 
 let offProject: (() => void) | undefined
+let offClose: (() => void) | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
 let tick: ReturnType<typeof setInterval> | undefined
 
@@ -662,7 +917,13 @@ onMounted(async () => {
   }
   const p0 = store.presets.find((x) => x.id === presetId.value)
   if (p0 && typeof p0.blankBetweenParagraphs === 'boolean') blankBetween.value = p0.blankBetweenParagraphs
-  offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw))
+  offProject = window.inkforge?.onProjectUpdated((raw) => {
+    store.applySerialized(raw)
+    richRef.value?.syncIfStale()
+  })
+  offClose = window.inkforge?.onCloseRequested(() => {
+    void onCloseRequested()
+  })
   clockTimer = setInterval(() => {
     clock.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
   }, 1000)
@@ -675,8 +936,10 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   offProject?.()
+  offClose?.()
   if (clockTimer) clearInterval(clockTimer)
   if (tick) clearInterval(tick)
+  if (toastMsgTimer) clearTimeout(toastMsgTimer)
   window.removeEventListener('blur', flushDraft)
   window.removeEventListener('beforeunload', flushDraftSync)
 })

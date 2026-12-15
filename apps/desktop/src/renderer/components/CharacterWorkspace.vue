@@ -93,11 +93,11 @@
             </g>
           </g>
         </svg>
-        <div v-if="!store.characters.length" class="graph-empty hint">
+        <div v-if="!store.bookCharacters.length" class="graph-empty hint">
           还没有人物。先在右侧添加人物，再在画布上从一个节点拖到另一个节点连线。
         </div>
         <div class="graph-legend hint">
-          缩放 {{ Math.round(view.k * 100) }}% · {{ store.characters.length }} 人 · {{ store.relations.length }} 条关系
+          缩放 {{ Math.round(view.k * 100) }}% · {{ store.bookCharacters.length }} 人 · {{ store.bookRelations.length }} 条关系
         </div>
       </div>
     </div>
@@ -114,7 +114,7 @@
         <button class="btn primary sm" @click="addChar">+ 人物</button>
       </div>
 
-      <div class="sec-title">人物卡片（{{ store.characters.length }}，按重要性排序）</div>
+      <div class="sec-title">人物卡片（{{ store.bookCharacters.length }}，按重要性排序）</div>
       <div
         v-for="c in sortedCharacters"
         :key="c.id"
@@ -131,9 +131,9 @@
           <span class="chip" v-if="c.faction">{{ c.faction }}</span>
           <div class="spacer" style="flex:1"></div>
           <button class="btn sm" @click.stop="selectedChar = c.id">编辑</button>
-          <button class="btn sm danger" @click.stop="store.removeCharacter(c.id)">×</button>
+          <button class="btn sm danger" title="删除人物" @click.stop="confirmRemoveCharacter(c)">×</button>
         </div>
-        <div v-if="selectedChar === c.id" class="col" style="margin-top:8px">
+        <div v-if="selectedChar === c.id" :key="'detail-' + c.id" class="col" style="margin-top:8px">
           <div class="row">
             <div class="field" style="flex:1">
               <label>姓名</label>
@@ -192,17 +192,17 @@
           </div>
         </div>
       </div>
-      <div v-if="!store.characters.length" class="hint">输入人物名后点击「+ 人物」或按回车。</div>
+      <div v-if="!store.bookCharacters.length" class="hint">输入人物名后点击「+ 人物」或按回车。</div>
 
-      <div class="sec-title">关系列表（{{ store.relations.length }}）</div>
+      <div class="sec-title">关系列表（{{ store.bookRelations.length }}）</div>
       <div class="rel-form">
         <select v-model="relFrom" class="mini-select">
           <option value="">起点人物</option>
-          <option v-for="c in store.characters" :key="c.id" :value="c.id">{{ c.name }}</option>
+          <option v-for="c in store.bookCharacters" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
         <select v-model="relTo" class="mini-select">
           <option value="">终点人物</option>
-          <option v-for="c in store.characters" :key="c.id" :value="c.id">{{ c.name }}</option>
+          <option v-for="c in store.bookCharacters" :key="c.id" :value="c.id">{{ c.name }}</option>
         </select>
         <select v-model="newKind" class="mini-select">
           <option v-for="k in relationKinds" :key="k" :value="k">{{ k }}</option>
@@ -211,18 +211,32 @@
         <button class="btn sm primary" @click="addFromForm">添加关系</button>
       </div>
       <div
-        v-for="r in store.relations"
+        v-for="r in store.bookRelations"
         :key="r.id"
-        class="rel-row"
+        class="rel-row rel-edit"
         :class="{ selected: selectedEdge === r.id }"
         @click="selectedEdge = r.id"
       >
-        <span>{{ nameOf(r.from) }} <b style="color: var(--accent)">{{ r.kind }}</b> {{ nameOf(r.to) }}</span>
-        <span v-if="r.label && r.label !== r.kind" class="hint">（{{ r.label }}）</span>
-        <div class="spacer"></div>
-        <button class="btn sm danger" @click.stop="store.removeRelation(r.id)">删除</button>
+        <div class="rel-pair">
+          <b>{{ nameOf(r.from) }}</b>
+          <span class="rel-kind">{{ r.kind }}</span>
+          <b>{{ nameOf(r.to) }}</b>
+        </div>
+        <div class="rel-tools">
+          <select class="mini-select" :value="r.kind" title="修改关系类型" @change="onRelKind(r.id, $event)">
+            <option v-for="k in relationKinds" :key="k" :value="k">{{ k }}</option>
+          </select>
+          <input
+            class="mini-input"
+            placeholder="关系说明"
+            title="修改关系说明"
+            :value="r.label"
+            @input="onRelLabel(r.id, $event)"
+          />
+          <button class="btn sm danger" @click.stop="confirmRemoveRelation(r)">删除</button>
+        </div>
       </div>
-      <div v-if="!store.relations.length" class="hint">
+      <div v-if="!store.bookRelations.length" class="hint">
         暂无关系。可用画布拖拽连线，或在上面选择起点、终点、关系类型后添加。
       </div>
     </aside>
@@ -230,7 +244,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
   layoutGraph,
   sortCharactersByImportance,
@@ -244,7 +258,7 @@ import { useStore } from '../store'
 
 const store = useStore()
 const relationKinds: CharacterRelation['kind'][] = ['亲属', '师徒', '盟友', '敌对', '爱慕', '君臣', '其他']
-const sortedCharacters = computed(() => sortCharactersByImportance(store.characters))
+const sortedCharacters = computed(() => sortCharactersByImportance(store.bookCharacters))
 
 const svgEl = ref<SVGSVGElement | null>(null)
 const gEl = ref<SVGGElement | null>(null)
@@ -263,14 +277,14 @@ const linking = reactive({ active: false, from: '', x: 0, y: 0 })
 const dragging = ref('')
 
 const layout = computed(() =>
-  layoutGraph(store.characters, store.relations, { cx: 500, cy: 340, radius: 220, iterations: 60 })
+  layoutGraph(store.bookCharacters, store.bookRelations, { cx: 500, cy: 340, radius: 220, iterations: 60 })
 )
 
 let dragNode: { id: string; offX: number; offY: number } | null = null
 let panStart: { clientX: number; clientY: number; tx: number; ty: number } | null = null
 
 function nameOf(id: string) {
-  return store.characters.find((c) => c.id === id)?.name ?? '未知'
+  return store.bookCharacters.find((c) => c.id === id)?.name ?? '未知'
 }
 function val(e: Event) {
   return (e.target as HTMLInputElement | HTMLTextAreaElement).value
@@ -285,6 +299,35 @@ function onGender(id: string, e: Event) {
 function onAge(id: string, e: Event) {
   const v = (e.target as HTMLInputElement).value
   store.updateCharacter(id, { age: v ? Number(v) : undefined })
+}
+function confirmRemoveCharacter(c: import('@inkforge/core').Character) {
+  const ok = window.confirm(`确定删除人物「${c.name}」吗？\n与TA相关的关系连线会一并删除，此操作不可撤销。`)
+  if (!ok) return
+  if (selectedChar.value === c.id) selectedChar.value = ''
+  if (selectedEdge.value && !store.bookRelations.some((r) => r.id === selectedEdge.value && r.from !== c.id && r.to !== c.id)) {
+    selectedEdge.value = ''
+  }
+  store.removeCharacter(c.id)
+}
+/** 人物被其它窗口删除/切换书籍后，自动收起已选中的失效卡片，避免选中态串到别的人物。 */
+watch(
+  () => store.bookCharacters.map((c) => c.id).join(','),
+  (ids) => {
+    if (selectedChar.value && !ids.split(',').includes(selectedChar.value)) selectedChar.value = ''
+    if (selectedEdge.value && !store.bookRelations.some((r) => r.id === selectedEdge.value)) selectedEdge.value = ''
+  }
+)
+function onRelKind(id: string, e: Event) {
+  const v = (e.target as HTMLSelectElement).value as CharacterRelation['kind']
+  store.updateRelation(id, { kind: v })
+}
+function onRelLabel(id: string, e: Event) {
+  store.updateRelation(id, { label: (e.target as HTMLInputElement).value })
+}
+function confirmRemoveRelation(r: CharacterRelation) {
+  if (window.confirm(`确定删除关系「${nameOf(r.from)} — ${r.kind} — ${nameOf(r.to)}」吗？`)) {
+    store.removeRelation(r.id)
+  }
 }
 function onImportance(id: string, e: Event) {
   const v = (e.target as HTMLSelectElement).value
@@ -426,7 +469,7 @@ function resetView() {
   view.ty = 0
 }
 function reflow() {
-  const list = store.characters
+  const list = store.bookCharacters
   const n = list.length
   list.forEach((c, i) => {
     const angle = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2
@@ -452,9 +495,9 @@ function onKeyDown(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
   // 给尚未定位的人物写入初始坐标，保证两个窗口看到的关系图布局一致
-  const list = store.characters.filter((c) => typeof c.x !== 'number' || typeof c.y !== 'number')
+  const list = store.bookCharacters.filter((c) => typeof c.x !== 'number' || typeof c.y !== 'number')
   if (list.length) {
-    const l = layoutGraph(store.characters, store.relations, { cx: 500, cy: 340, radius: 220, iterations: 60 })
+    const l = layoutGraph(store.bookCharacters, store.bookRelations, { cx: 500, cy: 340, radius: 220, iterations: 60 })
     for (const c of list) {
       const node = l.nodes.find((n) => n.id === c.id)
       if (node) store.updateCharacter(c.id, { x: node.x, y: node.y })

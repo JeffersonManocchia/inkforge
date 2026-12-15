@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import {
   BUILTIN_PRESETS,
+  BUILTIN_SENSITIVE_WORDS,
   DEFAULT_PRESET,
   applyLayout,
   countChineseWords,
@@ -20,6 +21,10 @@ import {
   type ProjectData,
   type GeneratedName,
   type NameCategoryId,
+  type ChapterVersion,
+  type InspirationNote,
+  type PomodoroSettings,
+  type FeeSettings,
 } from '@inkforge/core'
 
 function uid(prefix: string): string {
@@ -42,23 +47,25 @@ function makeChapter(title: string, volumeId: string, order: number): Chapter {
 }
 
 function makeVolume(title: string, bookId: string, order: number): Volume {
-  return {
+  const v: Volume = {
     id: uid('v'),
     bookId,
     title,
     order,
-    chapters: [makeChapter('第一章', '', 0)],
+    chapters: [],
   }
+  const c = makeChapter('第一章', v.id, 0)
+  v.chapters.push(c)
+  return v
 }
 
+/** 首次使用的示例书（仅在完全没有任何书籍时创建）。 */
 function demoBook(): Book {
   const id = uid('b')
   const v1 = makeVolume('第一卷 初入江湖', id, 0)
   const v2 = makeVolume('第二卷 风起云涌', id, 1)
-  v1.chapters[0].id = uid('c')
+  v1.chapters[0].title = '第一章'
   v1.chapters.push(makeChapter('第二章 无名剑客', v1.id, 1))
-  v1.chapters.forEach((c) => (c.volumeId = v1.id))
-  v2.chapters.forEach((c) => (c.volumeId = v2.id))
   return {
     id,
     title: '我的新书',
@@ -78,6 +85,27 @@ function mergePresets(saved?: FormatPreset[]): FormatPreset[] {
   return out
 }
 
+function mergePomodoro(saved?: PomodoroSettings): PomodoroSettings {
+  return {
+    focusMin: saved?.focusMin && saved.focusMin > 0 ? saved.focusMin : 25,
+    breakMin: saved?.breakMin && saved.breakMin > 0 ? saved.breakMin : 5,
+    records: Array.isArray(saved?.records) ? saved.records : [],
+  }
+}
+
+function mergeFeeSettings(saved?: FeeSettings): FeeSettings {
+  return {
+    pricePerK: typeof saved?.pricePerK === 'number' && saved.pricePerK >= 0 ? saved.pricePerK : 30,
+    dailyWords: saved?.dailyWords && saved.dailyWords > 0 ? saved.dailyWords : 4000,
+    daysPerMonth: saved?.daysPerMonth && saved.daysPerMonth > 0 ? saved.daysPerMonth : 30,
+  }
+}
+
+function todayKey(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 export const useStore = defineStore('inkforge', () => {
   const books = ref<Book[]>([])
   const characters = ref<Character[]>([])
@@ -87,8 +115,20 @@ export const useStore = defineStore('inkforge', () => {
   const presets = ref<FormatPreset[]>(mergePresets())
   const currentBookId = ref<string>('')
   const currentChapterId = ref<string>('')
+  /** 当前窗口打开着的书籍标签（切换 tab 用），随草稿持久化。 */
+  const openTabs = ref<string[]>([])
   const favoriteNames = ref<GeneratedName[]>([])
   const recentNames = ref<GeneratedName[]>([])
+
+  // ---- 书籍关联数据（v2） ----
+  const history = ref<ChapterVersion[]>([])
+  const inspirations = ref<InspirationNote[]>([])
+  const sensitiveWords = ref<string[]>([])
+  const sensitiveSourceUrls = ref<string[]>([])
+  const pomodoro = ref<PomodoroSettings>(mergePomodoro())
+  const feeSettings = ref<FeeSettings>(mergeFeeSettings())
+  const lastCloudSyncAt = ref(0)
+
   const syncState = ref<'idle' | 'syncing' | 'success' | 'error'>('idle')
   const statusText = ref('就绪')
 
@@ -100,6 +140,12 @@ export const useStore = defineStore('inkforge', () => {
   const hydrated = ref(false)
 
   const currentBook = computed(() => books.value.find((b) => b.id === currentBookId.value) ?? null)
+  /** 打开着的书籍（按标签顺序）。 */
+  const openBooks = computed(() =>
+    openTabs.value
+      .map((id) => books.value.find((b) => b.id === id))
+      .filter((b): b is Book => !!b)
+  )
   const currentChapter = computed(() => {
     if (!currentBook.value) return null
     for (const v of currentBook.value.volumes) {
@@ -108,6 +154,11 @@ export const useStore = defineStore('inkforge', () => {
     }
     return null
   })
+  /** 与当前书籍强关联的人物 / 关系 / 大纲（每本书各自的设定互不串台）。 */
+  const bookCharacters = computed(() => characters.value.filter((c) => c.bookId === currentBookId.value))
+  const bookRelations = computed(() => relations.value.filter((r) => r.bookId === currentBookId.value))
+  const bookOutlines = computed(() => outlines.value.filter((n) => n.bookId === currentBookId.value))
+
   const totalWords = computed(() => {
     if (!currentBook.value) return 0
     let n = 0
@@ -115,30 +166,141 @@ export const useStore = defineStore('inkforge', () => {
     return n
   })
   const chapterWords = computed(() => (currentChapter.value ? countChineseWords(currentChapter.value.content) : 0))
+  /** 预设字数目标与进度。 */
+  const targetWords = computed(() => currentBook.value?.targetWords ?? 0)
+  const remainingWords = computed(() => Math.max(0, targetWords.value - totalWords.value))
+  const bookProgressPct = computed(() =>
+    targetWords.value > 0 ? Math.min(100, Math.round((totalWords.value / targetWords.value) * 100)) : 0
+  )
+  const hasUnsyncedChanges = computed(() => {
+    if (!lastCloudSyncAt.value) return true
+    for (const b of books.value) {
+      for (const v of b.volumes) {
+        for (const c of v.chapters) {
+          if (c.updatedAt > lastCloudSyncAt.value) return true
+        }
+      }
+    }
+    return false
+  })
 
   function ensureCurrent() {
     if (books.value.length === 0) {
-      const b = demoBook()
-      books.value.push(b)
-      currentBookId.value = b.id
-      currentChapterId.value = b.volumes[0].chapters[0].id
+      // 空书架：由书架页引导新建；不再自动塞入示例书（用户删光书后应保持为空）
+      currentBookId.value = ''
+      currentChapterId.value = ''
+      openTabs.value = []
       return
     }
     if (!currentBook.value) currentBookId.value = books.value[0].id
+    // 清理已不存在的标签，并确保当前书在标签里
+    const ids = new Set(books.value.map((b) => b.id))
+    openTabs.value = openTabs.value.filter((id) => ids.has(id))
+    if (!openTabs.value.includes(currentBookId.value)) openTabs.value.push(currentBookId.value)
     if (currentBook.value && !currentChapter.value) {
       const v = currentBook.value.volumes[0]
       if (v?.chapters[0]) currentChapterId.value = v.chapters[0].id
     }
   }
 
-  function createBook(title: string, author: string) {
-    const b = demoBook()
-    b.title = title
-    b.author = author
-    b.volumes = [makeVolume('第一卷', b.id, 0)]
-    books.value.push(b)
-    currentBookId.value = b.id
-    currentChapterId.value = b.volumes[0].chapters[0].id
+  // ------------------------------------------------------------------ 书籍（多书 + 标签）
+
+  function createBook(
+    title: string,
+    author: string,
+    options?: { targetWords?: number; genre?: string; description?: string }
+  ): Book {
+    const id = uid('b')
+    const v = makeVolume('第一卷', id, 0)
+    const book: Book = {
+      id,
+      title: title.trim() || '未命名书籍',
+      author: author.trim() || '作者',
+      genre: options?.genre,
+      description: options?.description,
+      targetWords: options?.targetWords && options.targetWords > 0 ? Math.round(options.targetWords) : undefined,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      volumes: [v],
+    }
+    books.value.push(book)
+    currentBookId.value = book.id
+    currentChapterId.value = v.chapters[0].id
+    if (!openTabs.value.includes(book.id)) openTabs.value.push(book.id)
+    persist()
+    return book
+  }
+
+  /** 打开/切换到某本书（同窗口 tab 切换）。 */
+  function openBook(id: string) {
+    const b = books.value.find((x) => x.id === id)
+    if (!b) return
+    if (currentBookId.value !== id) {
+      const prev = currentBook.value
+      if (prev) prev.lastChapterId = currentChapterId.value || undefined
+    }
+    currentBookId.value = id
+    if (!openTabs.value.includes(id)) openTabs.value.push(id)
+    let chapId = ''
+    if (b.lastChapterId) {
+      for (const v of b.volumes) {
+        const c = v.chapters.find((x) => x.id === b.lastChapterId)
+        if (c) {
+          chapId = c.id
+          break
+        }
+      }
+    }
+    if (!chapId) chapId = b.volumes[0]?.chapters[0]?.id ?? ''
+    currentChapterId.value = chapId
+    persist()
+  }
+
+  /** 关闭标签（不删除书）。若关的是当前书则切到剩余最后一个标签；没有标签则回书架。 */
+  function closeBookTab(id: string) {
+    openTabs.value = openTabs.value.filter((x) => x !== id)
+    if (currentBookId.value === id) {
+      const next = openTabs.value[openTabs.value.length - 1]
+      if (next) {
+        openBook(next)
+      } else {
+        currentBookId.value = ''
+        currentChapterId.value = ''
+      }
+    }
+    persist()
+  }
+
+  function updateBook(
+    id: string,
+    patch: Partial<Pick<Book, 'title' | 'author' | 'targetWords' | 'genre' | 'description'>>
+  ) {
+    const b = books.value.find((x) => x.id === id)
+    if (!b) return
+    Object.assign(b, patch)
+    b.updatedAt = Date.now()
+    persist()
+  }
+
+  function deleteBook(id: string) {
+    books.value = books.value.filter((b) => b.id !== id)
+    characters.value = characters.value.filter((c) => c.bookId !== id)
+    relations.value = relations.value.filter((r) => r.bookId !== id)
+    outlines.value = outlines.value.filter((n) => n.bookId !== id)
+    history.value = history.value.filter((h) => h.bookId !== id)
+    inspirations.value = inspirations.value.filter((n) => n.bookId !== id)
+    openTabs.value = openTabs.value.filter((t) => t !== id)
+    if (currentBookId.value === id) {
+      const next = openTabs.value[openTabs.value.length - 1] ?? books.value[0]?.id
+      if (next) {
+        currentBookId.value = next
+        const nb = books.value.find((b) => b.id === next)
+        currentChapterId.value = nb?.volumes[0]?.chapters[0]?.id ?? ''
+      } else {
+        currentBookId.value = ''
+        currentChapterId.value = ''
+      }
+    }
     persist()
   }
 
@@ -199,25 +361,52 @@ export const useStore = defineStore('inkforge', () => {
     return null
   }
 
-  function updateContent(content: string) {
+  // ------------------------------------------------------------------ 正文与富文本
+
+  function bookIdOfChapter(c: Chapter): string {
+    for (const b of books.value) {
+      for (const v of b.volumes) {
+        if (v.chapters.some((x) => x.id === c.id)) return b.id
+      }
+    }
+    return currentBookId.value
+  }
+
+  /** 更新正文；contentHtml 为空时清掉章节的富文本标记（走纯文本路径）。 */
+  function updateContent(content: string, contentHtml?: string) {
     const c = currentChapter.value
     if (!c) return
+    const nextHtml = contentHtml === undefined ? undefined : contentHtml || undefined
+    if (contentHtml === undefined) {
+      // 调用方只关心纯文本：文本未变则视为无改动
+      if (c.content === content) return
+    } else if (c.content === content && c.contentHtml === nextHtml) {
+      return
+    }
+    maybeAutoSnapshot(c)
     c.content = content
+    if (nextHtml) c.contentHtml = nextHtml
+    else delete c.contentHtml
     c.updatedAt = Date.now()
     c.rev += 1
     c.hash = contentHash(content)
+    const b = currentBook.value
+    if (b) b.updatedAt = Date.now()
     persist()
   }
 
   function formatCurrent(presetId: string, blankBetween: boolean) {
     const c = currentChapter.value
     if (!c) return
+    pushVersion(c, '排版前快照')
     const p = presets.value.find((x) => x.id === presetId) ?? DEFAULT_PRESET
     c.content = applyLayout(c.content, {
       indentChars: p.bodyIndentChars,
       blankBetweenParagraphs: blankBetween,
       trimTrailingSpace: true,
     })
+    // 一键排版按纯文本重排缩进/空行，原有行内富文本格式不再保留
+    delete c.contentHtml
     c.updatedAt = Date.now()
     c.hash = contentHash(c.content)
     c.rev += 1
@@ -229,6 +418,82 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
+  // ------------------------------------------------------------------ 时光机历史版本
+
+  const SNAPSHOT_INTERVAL = 5 * 60 * 1000
+  const lastSnapshotAt = new Map<string, number>()
+
+  function pushVersion(chapter: Chapter, label: string): ChapterVersion | null {
+    if (!chapter.content.trim() && !chapter.contentHtml) return null
+    const v: ChapterVersion = {
+      id: uid('h'),
+      chapterId: chapter.id,
+      bookId: bookIdOfChapter(chapter),
+      content: chapter.content,
+      contentHtml: chapter.contentHtml,
+      createdAt: Date.now(),
+      label,
+      words: countChineseWords(chapter.content),
+    }
+    history.value.push(v)
+    lastSnapshotAt.set(chapter.id, v.createdAt)
+    // 每章最多保留 40 个版本
+    const list = history.value.filter((x) => x.chapterId === chapter.id)
+    if (list.length > 40) {
+      const drop = new Set(
+        list
+          .slice()
+          .sort((a, b) => a.createdAt - b.createdAt)
+          .slice(0, list.length - 40)
+          .map((x) => x.id)
+      )
+      history.value = history.value.filter((x) => !drop.has(x.id))
+    }
+    persist()
+    return v
+  }
+
+  function maybeAutoSnapshot(chapter: Chapter) {
+    const last = lastSnapshotAt.get(chapter.id) ?? 0
+    if (Date.now() - last < SNAPSHOT_INTERVAL) return
+    if (!chapter.content.trim()) return
+    pushVersion(chapter, '自动快照')
+  }
+
+  /** 手动为当前章节创建快照。 */
+  function snapshotCurrent(label = '手动快照'): ChapterVersion | null {
+    const c = currentChapter.value
+    if (!c) return null
+    return pushVersion(c, label)
+  }
+
+  /** 当前章节的历史版本（新→旧）。 */
+  const chapterHistory = computed(() =>
+    history.value.filter((v) => v.chapterId === currentChapterId.value).sort((a, b) => b.createdAt - a.createdAt)
+  )
+
+  function restoreVersion(versionId: string): boolean {
+    const v = history.value.find((x) => x.id === versionId)
+    const c = currentChapter.value
+    if (!v || !c) return false
+    pushVersion(c, '恢复前快照')
+    c.content = v.content
+    if (v.contentHtml) c.contentHtml = v.contentHtml
+    else delete c.contentHtml
+    c.updatedAt = Date.now()
+    c.rev += 1
+    c.hash = contentHash(c.content)
+    persist()
+    return true
+  }
+
+  function removeVersion(versionId: string) {
+    history.value = history.value.filter((x) => x.id !== versionId)
+    persist()
+  }
+
+  // ------------------------------------------------------------------ 人物与关系（按书隔离）
+
   function addCharacter(name: string): Character | null {
     if (!currentBook.value) return null
     const palette = ['#4f7cff', '#e05a5a', '#3aa675', '#b06ad4', '#d99a2b', '#2c9bb5']
@@ -236,7 +501,7 @@ export const useStore = defineStore('inkforge', () => {
       id: uid('ch'),
       bookId: currentBook.value.id,
       name,
-      color: palette[characters.value.length % palette.length],
+      color: palette[bookCharacters.value.length % palette.length],
       aliases: [],
     }
     characters.value.push(c)
@@ -252,6 +517,8 @@ export const useStore = defineStore('inkforge', () => {
   }
 
   function removeCharacter(id: string) {
+    const target = characters.value.find((c) => c.id === id)
+    if (!target) return
     characters.value = characters.value.filter((c) => c.id !== id)
     relations.value = relations.value.filter((r) => r.from !== id && r.to !== id)
     persist()
@@ -272,10 +539,19 @@ export const useStore = defineStore('inkforge', () => {
     return r
   }
 
+  function updateRelation(id: string, patch: Partial<Pick<CharacterRelation, 'kind' | 'label' | 'note'>>) {
+    const r = relations.value.find((x) => x.id === id)
+    if (!r) return
+    Object.assign(r, patch)
+    persist()
+  }
+
   function removeRelation(id: string) {
     relations.value = relations.value.filter((r) => r.id !== id)
     persist()
   }
+
+  // ------------------------------------------------------------------ 大纲（按书隔离）
 
   function addOutline(parentId: string | null, title: string): OutlineNode {
     if (!currentBook.value) {
@@ -291,7 +567,7 @@ export const useStore = defineStore('inkforge', () => {
         children: [],
       }
     }
-    const siblings = outlines.value.filter((n) => n.parentId === parentId)
+    const siblings = outlines.value.filter((n) => n.parentId === parentId && n.bookId === currentBook.value!.id)
     const node: OutlineNode = {
       id: uid('o'),
       bookId: currentBook.value.id,
@@ -331,9 +607,9 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
-  /** 批量展开/收起全部大纲节点（思维导图与大纲视图共用折叠状态）。 */
+  /** 批量展开/收起全部大纲节点（只影响当前书；思维导图与大纲视图共用折叠状态）。 */
   function setAllOutlineCollapsed(collapsed: boolean) {
-    for (const n of outlines.value) n.collapsed = collapsed
+    for (const n of bookOutlines.value) n.collapsed = collapsed
     persist()
   }
 
@@ -342,6 +618,157 @@ export const useStore = defineStore('inkforge', () => {
     if (n) Object.assign(n, patch)
     persist()
   }
+
+  /** 同一父节点下拖拽排序：把 dragId 放到 targetId 的前/后，并重排 order。 */
+  function reorderOutline(dragId: string, targetId: string, pos: 'before' | 'after'): boolean {
+    const drag = outlines.value.find((n) => n.id === dragId)
+    const target = outlines.value.find((n) => n.id === targetId)
+    if (!drag || !target || drag.id === target.id) return false
+    if (drag.parentId !== target.parentId) return false
+    const sibs = outlines.value
+      .filter((n) => n.parentId === target.parentId && n.bookId === drag.bookId)
+      .sort((a, b) => a.order - b.order)
+    const without = sibs.filter((n) => n.id !== dragId)
+    const idx = without.findIndex((n) => n.id === targetId)
+    if (idx < 0) return false
+    without.splice(pos === 'before' ? idx : idx + 1, 0, drag)
+    without.forEach((n, i) => (n.order = i))
+    persist()
+    return true
+  }
+
+  function isOutlineDescendant(ancestorId: string, nodeId: string): boolean {
+    let cur = outlines.value.find((n) => n.id === nodeId)
+    let guard = 0
+    while (cur && cur.parentId && guard++ < 2000) {
+      if (cur.parentId === ancestorId) return true
+      cur = outlines.value.find((n) => n.id === cur!.parentId)
+    }
+    return false
+  }
+
+  /** 跨分支移动（需二次确认后调用）：把 dragId 移动到 newParentId 的子节点末尾。 */
+  function reparentOutline(dragId: string, newParentId: string | null): boolean {
+    const drag = outlines.value.find((n) => n.id === dragId)
+    if (!drag) return false
+    if (newParentId) {
+      if (newParentId === dragId || isOutlineDescendant(dragId, newParentId)) return false
+      const np = outlines.value.find((n) => n.id === newParentId)
+      if (!np || np.bookId !== drag.bookId) return false
+    }
+    drag.parentId = newParentId
+    const sibs = outlines.value
+      .filter((n) => n.parentId === newParentId && n.bookId === drag.bookId)
+      .sort((a, b) => a.order - b.order)
+    const without = sibs.filter((n) => n.id !== dragId)
+    without.push(drag)
+    without.forEach((n, i) => (n.order = i))
+    persist()
+    return true
+  }
+
+  // ------------------------------------------------------------------ 灵感随笔
+
+  const bookInspirations = computed(() =>
+    inspirations.value
+      .filter((n) => n.bookId === currentBookId.value)
+      .slice()
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+  )
+
+  function addInspiration(title = '', content = ''): InspirationNote | null {
+    if (!currentBookId.value) return null
+    const now = Date.now()
+    const n: InspirationNote = {
+      id: uid('n'),
+      bookId: currentBookId.value,
+      title,
+      content,
+      tags: [],
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+    }
+    inspirations.value.push(n)
+    persist()
+    return n
+  }
+
+  function updateInspiration(id: string, patch: Partial<Pick<InspirationNote, 'title' | 'content' | 'tags' | 'pinned'>>) {
+    const n = inspirations.value.find((x) => x.id === id)
+    if (!n) return
+    Object.assign(n, patch)
+    n.updatedAt = Date.now()
+    persist()
+  }
+
+  function removeInspiration(id: string) {
+    inspirations.value = inspirations.value.filter((n) => n.id !== id)
+    persist()
+  }
+
+  // ------------------------------------------------------------------ 敏感词
+
+  const allSensitiveWords = computed(() => Array.from(new Set([...BUILTIN_SENSITIVE_WORDS, ...sensitiveWords.value])))
+
+  function addSensitiveWords(words: string[]): number {
+    const existing = new Set(allSensitiveWords.value)
+    let added = 0
+    for (const raw of words) {
+      const w = raw.trim()
+      if (!w || existing.has(w)) continue
+      existing.add(w)
+      sensitiveWords.value.push(w)
+      added++
+    }
+    if (added > 0) persist()
+    return added
+  }
+
+  function removeSensitiveWord(word: string) {
+    sensitiveWords.value = sensitiveWords.value.filter((w) => w !== word)
+    persist()
+  }
+
+  function setSensitiveSourceUrls(urls: string[]) {
+    sensitiveSourceUrls.value = Array.from(new Set(urls.map((u) => u.trim()).filter(Boolean)))
+    persist()
+  }
+
+  // ------------------------------------------------------------------ 番茄钟 & 稿费
+
+  function updatePomodoroSettings(patch: Partial<Pick<PomodoroSettings, 'focusMin' | 'breakMin'>>) {
+    Object.assign(pomodoro.value, patch)
+    persist()
+  }
+
+  /** 记一次完成的番茄（专注分钟数）。 */
+  function recordPomodoro(minutes: number) {
+    const key = todayKey()
+    const rec = pomodoro.value.records.find((r) => r.date === key)
+    if (rec) {
+      rec.count += 1
+      rec.minutes += minutes
+    } else {
+      pomodoro.value.records.push({ date: key, count: 1, minutes })
+    }
+    if (pomodoro.value.records.length > 120) {
+      pomodoro.value.records = pomodoro.value.records.slice(-120)
+    }
+    persist()
+  }
+
+  const pomodoroToday = computed(() => {
+    const rec = pomodoro.value.records.find((r) => r.date === todayKey())
+    return rec ? { count: rec.count, minutes: rec.minutes } : { count: 0, minutes: 0 }
+  })
+
+  function updateFeeSettings(patch: Partial<FeeSettings>) {
+    Object.assign(feeSettings.value, patch)
+    persist()
+  }
+
+  // ------------------------------------------------------------------ 取名器收藏 / 随手记
 
   function rollNames(
     category: NameCategoryId | string = 'person',
@@ -367,9 +794,11 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
+  // ------------------------------------------------------------------ 序列化 / 自动保存
+
   function serialize(): ProjectData {
     return {
-      version: 1,
+      version: 2,
       books: books.value,
       characters: characters.value,
       relations: relations.value,
@@ -377,6 +806,16 @@ export const useStore = defineStore('inkforge', () => {
       sessions: sessions.value,
       presets: presets.value,
       favoriteNames: favoriteNames.value,
+      currentBookId: currentBookId.value || undefined,
+      currentChapterId: currentChapterId.value || undefined,
+      openTabs: openTabs.value,
+      history: history.value,
+      inspirations: inspirations.value,
+      sensitiveWords: sensitiveWords.value,
+      sensitiveSourceUrls: sensitiveSourceUrls.value,
+      pomodoro: pomodoro.value,
+      feeSettings: feeSettings.value,
+      lastCloudSyncAt: lastCloudSyncAt.value || undefined,
     }
   }
 
@@ -445,7 +884,7 @@ export const useStore = defineStore('inkforge', () => {
     void persistNow()
   }
 
-  /** 应用来自其它窗口的更新，不触发回写，避免窗口间循环广播。 */
+  /** 应用来自其它窗口/磁盘的更新，不触发回写，避免窗口间循环广播。 */
   function applySerialized(raw: string): void {
     try {
       const d = JSON.parse(raw) as ProjectData
@@ -461,6 +900,19 @@ export const useStore = defineStore('inkforge', () => {
       sessions.value = d.sessions ?? []
       presets.value = mergePresets(d.presets)
       favoriteNames.value = d.favoriteNames ?? []
+      history.value = d.history ?? []
+      inspirations.value = d.inspirations ?? []
+      sensitiveWords.value = d.sensitiveWords ?? []
+      sensitiveSourceUrls.value = d.sensitiveSourceUrls ?? []
+      pomodoro.value = mergePomodoro(d.pomodoro)
+      feeSettings.value = mergeFeeSettings(d.feeSettings)
+      lastCloudSyncAt.value = d.lastCloudSyncAt ?? 0
+      openTabs.value = (d.openTabs ?? []).filter((id) => books.value.some((b) => b.id === id))
+      // 跟随保存方（主窗口）的当前书与章节，保证独立窗口操作的是同一本书
+      if (d.currentBookId && books.value.some((b) => b.id === d.currentBookId)) {
+        currentBookId.value = d.currentBookId
+      }
+      if (d.currentChapterId) currentChapterId.value = d.currentChapterId
       if (localSnap) {
         for (const b of books.value) {
           for (const v of b.volumes) {
@@ -490,6 +942,13 @@ export const useStore = defineStore('inkforge', () => {
         autoSaveState.value = 'saved'
         // 首次载入不代表刚保存，显示为已载入草稿而非具体时刻
         autoSaveAt.value = 0
+      } else if (r && 'missing' in r && r.missing) {
+        // 首次使用（磁盘上还没有任何草稿）：放一本示例书，之后由书架管理
+        const demo = demoBook()
+        books.value.push(demo)
+        currentBookId.value = demo.id
+        currentChapterId.value = demo.volumes[0].chapters[0].id
+        openTabs.value = [demo.id]
       } else {
         ensureCurrent()
       }
@@ -501,19 +960,40 @@ export const useStore = defineStore('inkforge', () => {
     hydrated.value = true
   }
 
-  async function exportChapter() {
+  // ------------------------------------------------------------------ 导出
+
+  async function exportChapter(presetId?: string): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }> {
     const c = currentChapter.value
-    if (!c) return
-    const p = presets.value.find((x) => x.id === 'default') ?? presets.value[0]
-    const bytes = await buildChapterDocx(c, p)
-    await window.inkforge?.exportDocx(Array.from(bytes), c.title)
+    if (!c) return { ok: false, error: '没有打开的章节' }
+    try {
+      const p =
+        presets.value.find((x) => x.id === presetId) ??
+        presets.value.find((x) => x.id === 'default') ??
+        presets.value[0]
+      const bytes = await buildChapterDocx(c, p)
+      const r = await window.inkforge?.exportDocx(bytes, c.title)
+      if (!r) return { ok: false, error: '导出接口不可用' }
+      return r
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
   }
 
-  async function exportBook() {
-    if (!currentBook.value) return
-    const p = presets.value.find((x) => x.id === 'default') ?? presets.value[0]
-    const bytes = await buildBookDocx(currentBook.value, p)
-    await window.inkforge?.exportDocx(Array.from(bytes), currentBook.value.title)
+  async function exportBook(presetId?: string): Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }> {
+    const book = currentBook.value
+    if (!book) return { ok: false, error: '没有打开的书' }
+    try {
+      const p =
+        presets.value.find((x) => x.id === presetId) ??
+        presets.value.find((x) => x.id === 'default') ??
+        presets.value[0]
+      const bytes = await buildBookDocx(book, p)
+      const r = await window.inkforge?.exportDocx(bytes, book.title)
+      if (!r) return { ok: false, error: '导出接口不可用' }
+      return r
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
   }
 
   function setSync(state: typeof syncState.value, text: string) {
@@ -521,7 +1001,8 @@ export const useStore = defineStore('inkforge', () => {
     statusText.value = text
   }
 
-  // ---- 云同步 ----
+  // ------------------------------------------------------------------ 云同步
+
   const cloudReady = ref(false)
   let syncAdapter: import('./cloudAdapter').WorkbuddySyncAdapter | null = null
   const syncUser = ref<{ id: string; name?: string } | null>(null)
@@ -556,6 +1037,10 @@ export const useStore = defineStore('inkforge', () => {
     for (const v of currentBook.value.volumes) {
       for (const c of v.chapters) await syncAdapter.pushChapter(c, currentBook.value.id)
     }
+    if (r.ok) {
+      lastCloudSyncAt.value = Date.now()
+      persist()
+    }
     setSync(r.ok ? 'success' : 'error', r.ok ? '书稿已同步到云端' : `同步失败：${r.error}`)
     return r
   }
@@ -572,17 +1057,25 @@ export const useStore = defineStore('inkforge', () => {
     const remote = await syncAdapter.pullChapter(local.id)
     if (!remote) {
       const r = await syncAdapter.pushChapter(local, currentBook.value.id)
+      if (r.ok) {
+        lastCloudSyncAt.value = Date.now()
+        persist()
+      }
       setSync(r.ok ? 'success' : 'error', r.ok ? '本章已上传云端' : `同步失败：${r.error}`)
       return { ok: r.ok, error: r.error }
     }
     const merged = syncAdapter.merge(local, remote)
+    pushVersion(local, '云端合并前快照')
     local.content = merged.content
+    delete local.contentHtml
+    local.updatedAt = Date.now()
     if (merged.conflictCopy) {
       const conflictChapter = makeChapter(`${local.title}（云端冲突副本）`, local.volumeId, 999)
       conflictChapter.content = merged.conflictCopy
       currentBook.value.volumes[0]?.chapters.push(conflictChapter)
       setSync('error', '检测到冲突：已生成云端副本')
     } else {
+      lastCloudSyncAt.value = Date.now()
       setSync('success', '本章已同步')
     }
     persist()
@@ -591,12 +1084,20 @@ export const useStore = defineStore('inkforge', () => {
 
   return {
     books, characters, relations, outlines, sessions, presets, favoriteNames, recentNames,
-    currentBookId, currentChapterId, syncState, statusText,
+    currentBookId, currentChapterId, openTabs, syncState, statusText,
     autoSaveState, autoSaveAt, autoSavePath, hydrated,
-    currentBook, currentChapter, totalWords, chapterWords,
-    ensureCurrent, createBook, addVolume, renameVolume, addChapter, renameChapter, deleteChapter,
-    findChapter, updateContent, formatCurrent, addPreset, addCharacter, updateCharacter, removeCharacter,
-    addRelation, removeRelation, addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline,
+    history, inspirations, sensitiveWords, sensitiveSourceUrls, pomodoro, feeSettings, lastCloudSyncAt,
+    currentBook, openBooks, currentChapter, bookCharacters, bookRelations, bookOutlines,
+    totalWords, chapterWords, targetWords, remainingWords, bookProgressPct, hasUnsyncedChanges,
+    ensureCurrent, createBook, openBook, closeBookTab, updateBook, deleteBook,
+    addVolume, renameVolume, addChapter, renameChapter, deleteChapter,
+    findChapter, updateContent, formatCurrent, addPreset,
+    snapshotCurrent, chapterHistory, restoreVersion, removeVersion,
+    addCharacter, updateCharacter, removeCharacter, addRelation, updateRelation, removeRelation,
+    addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline, reorderOutline, reparentOutline,
+    bookInspirations, addInspiration, updateInspiration, removeInspiration,
+    allSensitiveWords, addSensitiveWords, removeSensitiveWord, setSensitiveSourceUrls,
+    updatePomodoroSettings, recordPomodoro, pomodoroToday, updateFeeSettings,
     rollName, rollNames, setRecentNames, toggleFavorite,
     hydrate, persist, persistNow, flushPersist, flushPersistSync, applySerialized, exportChapter, exportBook, setSync,
     cloudReady, syncUser, initCloud, cloudSignOut, cloudPushBook, cloudSyncChapter,

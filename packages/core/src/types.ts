@@ -9,6 +9,10 @@ export interface Book {
   genre?: string
   description?: string
   coverPath?: string
+  /** 预设字数（目标字数）；0/未设表示不设目标。 */
+  targetWords?: number
+  /** 上次编辑到的章节，切回本书时恢复定位。 */
+  lastChapterId?: ID
   createdAt: number
   updatedAt: number
   volumes: Volume[]
@@ -28,6 +32,8 @@ export interface Chapter {
   title: string
   /** 正文，段落间以 \n 分隔；块级编辑由 document/blocks.ts 负责。 */
   content: string
+  /** 桌面端富文本编辑器的 HTML 片段（粗体/斜体/下划线/颜色/字体）；与 content 正文同步，缺省按纯文本处理。 */
+  contentHtml?: string
   order: number
   createdAt: number
   updatedAt: number
@@ -35,6 +41,55 @@ export interface Chapter {
   rev: number
   /** 内容哈希，用于冲突检测。 */
   hash: string
+}
+
+/** 时光机：章节历史版本快照。 */
+export interface ChapterVersion {
+  id: ID
+  chapterId: ID
+  bookId: ID
+  content: string
+  contentHtml?: string
+  createdAt: number
+  /** 触发来源：自动快照 / 手动快照 / 排版前 / 替换前 / 恢复前 */
+  label: string
+  words: number
+}
+
+/** 灵感随笔：随手的设定、桥段、句子，按书隔离。 */
+export interface InspirationNote {
+  id: ID
+  bookId: ID
+  title: string
+  content: string
+  tags: string[]
+  pinned: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+/** 番茄钟：按天累计的完成记录。 */
+export interface PomodoroDayRecord {
+  /** YYYY-MM-DD */
+  date: string
+  count: number
+  minutes: number
+}
+
+export interface PomodoroSettings {
+  focusMin: number
+  breakMin: number
+  records: PomodoroDayRecord[]
+}
+
+/** 稿费预测参数。 */
+export interface FeeSettings {
+  /** 千字单价（元/千字） */
+  pricePerK: number
+  /** 预计日更字数 */
+  dailyWords: number
+  /** 每月更新天数 */
+  daysPerMonth: number
 }
 
 /** 角色重要性：用于人物列表排序与关系图节点大小区分。 */
@@ -141,4 +196,15 @@ export interface ProjectData {
   sessions: WritingSession[]
   presets: FormatPreset[]
   favoriteNames?: import('./names/generator.js').GeneratedName[]
+  // ---- v2 新增（均可选，向后兼容旧草稿） ----
+  currentBookId?: ID
+  currentChapterId?: ID
+  openTabs?: ID[]
+  history?: ChapterVersion[]
+  inspirations?: InspirationNote[]
+  sensitiveWords?: string[]
+  sensitiveSourceUrls?: string[]
+  pomodoro?: PomodoroSettings
+  feeSettings?: FeeSettings
+  lastCloudSyncAt?: number
 }

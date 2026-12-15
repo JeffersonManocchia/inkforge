@@ -19,6 +19,7 @@
         :initial-mode="kind === 'mindmap' ? 'mindmap' : 'outline'"
       />
       <CharacterWorkspace v-else-if="kind === 'characters'" />
+      <InspirationWindow v-else-if="kind === 'notes'" />
       <div v-else class="names-window">
         <NameGenerator wide />
       </div>
@@ -33,6 +34,7 @@ import { useStore } from './store'
 import OutlineEditor from './components/OutlineEditor.vue'
 import CharacterWorkspace from './components/CharacterWorkspace.vue'
 import NameGenerator from './components/NameGenerator.vue'
+import InspirationWindow from './components/InspirationWindow.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const params = new URLSearchParams(window.location.search)
@@ -54,6 +56,8 @@ const title = computed(() => {
       return '人物与关系图'
     case 'names':
       return '取名器'
+    case 'notes':
+      return '灵感随笔'
     default:
       return '独立窗口'
   }

@@ -1,0 +1,20 @@
+{
+  "name": "inkforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "墨铸 - 面向网络作家的跨平台码字应用",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @inkforge/desktop",
+    "build": "npm run build -w @inkforge/desktop",
+    "typecheck": "tsc -b --pretty false",
+    "test": "npm run test -w @inkforge/core"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}

@@ -37,6 +37,19 @@ export interface Chapter {
   hash: string
 }
 
+/** 角色重要性：用于人物列表排序与关系图节点大小区分。 */
+export type CharacterImportance =
+  | '男一'
+  | '女一'
+  | '男二'
+  | '女二'
+  | '男三'
+  | '女三'
+  | '重要配角'
+  | '配角'
+  | '反派'
+  | '龙套'
+
 export interface Character {
   id: ID
   bookId: ID
@@ -44,6 +57,8 @@ export interface Character {
   gender?: '男' | '女' | '未知'
   age?: number
   role?: string
+  /** 角色重要性（男一/女一/重要配角/配角…），可空。 */
+  importance?: CharacterImportance
   faction?: string
   appearance?: string
   personality?: string

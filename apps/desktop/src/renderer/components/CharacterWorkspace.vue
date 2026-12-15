@@ -71,17 +71,25 @@
               @pointerdown.stop="onNodeDown($event, n)"
             >
               <circle
-                r="24"
+                :r="n.radius"
                 :fill="n.color"
                 :stroke="selectedChar === n.id ? 'var(--accent)' : 'var(--panel)'"
                 :stroke-width="selectedChar === n.id ? 3.5 : 2"
               />
-              <text y="4" text-anchor="middle" font-size="11" fill="#fff" style="pointer-events:none">
-                {{ n.name.slice(0, 2) }}
+              <text y="4" text-anchor="middle" :font-size="n.radius >= 27 ? 12 : 10" fill="#fff" style="pointer-events:none">
+                {{ n.name.slice(0, n.importance === '龙套' ? 1 : 2) }}
               </text>
-              <text y="40" text-anchor="middle" font-size="11" fill="var(--text)" style="pointer-events:none">
+              <text :y="n.radius + 16" text-anchor="middle" font-size="11" fill="var(--text)" style="pointer-events:none">
                 {{ n.name }}
               </text>
+              <text
+                v-if="n.importance"
+                :y="n.radius + 30"
+                text-anchor="middle"
+                font-size="10"
+                class="graph-node-imp"
+                style="pointer-events:none"
+              >{{ n.importance }}</text>
             </g>
           </g>
         </svg>
@@ -106,9 +114,9 @@
         <button class="btn primary sm" @click="addChar">+ 人物</button>
       </div>
 
-      <div class="sec-title">人物卡片（{{ store.characters.length }}）</div>
+      <div class="sec-title">人物卡片（{{ store.characters.length }}，按重要性排序）</div>
       <div
-        v-for="c in store.characters"
+        v-for="c in sortedCharacters"
         :key="c.id"
         class="card char-card"
         :class="{ selected: selectedChar === c.id }"
@@ -116,6 +124,9 @@
         <div class="row" @click="selectedChar = c.id">
           <span class="dot" :style="{ background: c.color }"></span>
           <b>{{ c.name }}</b>
+          <span v-if="c.importance" class="chip imp-chip" :class="`imp-${importanceLevel(c.importance)}`">
+            {{ c.importance }}
+          </span>
           <span class="chip" v-if="c.role">{{ c.role }}</span>
           <span class="chip" v-if="c.faction">{{ c.faction }}</span>
           <div class="spacer" style="flex:1"></div>
@@ -146,6 +157,13 @@
             <div class="field" style="flex:1">
               <label>身份 / 角色</label>
               <input :value="c.role || ''" @input="upd(c.id, { role: val($event) })" />
+            </div>
+            <div class="field" style="width:112px">
+              <label>角色重要性</label>
+              <select :value="c.importance || ''" @change="onImportance(c.id, $event)">
+                <option value="">未设</option>
+                <option v-for="k in CHARACTER_IMPORTANCES" :key="k" :value="k">{{ k }}</option>
+              </select>
             </div>
             <div class="field" style="flex:1">
               <label>阵营 / 势力</label>
@@ -213,11 +231,20 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
-import { layoutGraph, type GraphNode, type GraphEdge, type CharacterRelation } from '@inkforge/core'
+import {
+  layoutGraph,
+  sortCharactersByImportance,
+  importanceLevel,
+  CHARACTER_IMPORTANCES,
+  type GraphNode,
+  type GraphEdge,
+  type CharacterRelation,
+} from '@inkforge/core'
 import { useStore } from '../store'
 
 const store = useStore()
 const relationKinds: CharacterRelation['kind'][] = ['亲属', '师徒', '盟友', '敌对', '爱慕', '君臣', '其他']
+const sortedCharacters = computed(() => sortCharactersByImportance(store.characters))
 
 const svgEl = ref<SVGSVGElement | null>(null)
 const gEl = ref<SVGGElement | null>(null)
@@ -258,6 +285,10 @@ function onGender(id: string, e: Event) {
 function onAge(id: string, e: Event) {
   const v = (e.target as HTMLInputElement).value
   store.updateCharacter(id, { age: v ? Number(v) : undefined })
+}
+function onImportance(id: string, e: Event) {
+  const v = (e.target as HTMLSelectElement).value
+  store.updateCharacter(id, { importance: v ? (v as import('@inkforge/core').CharacterImportance) : undefined })
 }
 function onAliases(id: string, e: Event) {
   const arr = (e.target as HTMLInputElement).value.split(/[,，]/).map((s) => s.trim()).filter(Boolean)

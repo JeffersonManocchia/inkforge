@@ -66,9 +66,23 @@ export function removeSubtree(nodes: OutlineNode[], id: ID): OutlineNode[] {
   return nodes.filter((n) => !remove.has(n.id))
 }
 
+/** 思维导图布局节点：附带折叠状态与子节点数，供画布渲染展开/收起控件。 */
+export interface MindmapNode {
+  id: ID
+  title: string
+  x: number
+  y: number
+  colorIndex: number
+  parentId: ID | null
+  /** 实际拥有的子节点数（折叠时仍为真实数量）。 */
+  childCount: number
+  hasChildren: boolean
+  collapsed: boolean
+}
+
 /** 思维导图布局：横向树，返回每个节点的坐标（供 SVG 渲染）。 */
 export interface MindmapLayout {
-  nodes: Array<{ id: ID; title: string; x: number; y: number; colorIndex: number }>
+  nodes: MindmapNode[]
   edges: Array<{ from: ID; to: ID }>
   width: number
   height: number
@@ -87,7 +101,9 @@ export function layoutMindmap(
   let leafCursor = 0
 
   const walk = (node: OutlineNode, depth: number) => {
-    const children = (node.children ?? []).sort((a, b) => a.order - b.order)
+    const allChildren = (node.children ?? []).slice().sort((a, b) => a.order - b.order)
+    // 折叠的节点不展开子节点，其自身占一个叶位；折叠状态与大纲视图共用。
+    const children = node.collapsed ? [] : allChildren
     let y: number
     if (children.length === 0) {
       y = originY + leafCursor * rowHeight
@@ -103,6 +119,10 @@ export function layoutMindmap(
       x: originX + depth * colWidth,
       y,
       colorIndex: node.colorIndex,
+      parentId: node.parentId,
+      childCount: allChildren.length,
+      hasChildren: allChildren.length > 0,
+      collapsed: node.collapsed,
     })
     return y
   }

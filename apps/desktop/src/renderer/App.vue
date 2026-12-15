@@ -155,11 +155,11 @@
                   <div class="preview-head"><b>人物与关系图</b><span class="hint">编辑窗口 ↗</span></div>
                   <div v-if="store.characters.length" class="row wrap">
                     <span
-                      v-for="c in store.characters.slice(0, 8)"
+                      v-for="c in sortedPreviewCharacters.slice(0, 8)"
                       :key="c.id"
                       class="chip"
                       :style="{ borderColor: c.color }"
-                    >{{ c.name }}</span>
+                    >{{ c.name }}<template v-if="c.importance"> · {{ c.importance }}</template></span>
                     <span class="hint" style="width: 100%">
                       {{ store.characters.length }} 位人物 · {{ store.relations.length }} 条关系
                     </span>
@@ -186,7 +186,7 @@
                       :key="n.id"
                       :cx="n.x"
                       :cy="n.y"
-                      r="30"
+                      :r="n.radius"
                       :fill="n.color"
                     />
                     <text
@@ -364,6 +364,7 @@ import {
   buildTree,
   layoutMindmap,
   layoutGraph,
+  sortCharactersByImportance,
   type Chapter,
   type FormatPreset,
   type OutlineNode,
@@ -601,6 +602,7 @@ function mindEdge(from: string, to: string) {
 const charPreview = computed(() =>
   layoutGraph(store.characters, store.relations, { cx: 500, cy: 340, radius: 220, iterations: 40 })
 )
+const sortedPreviewCharacters = computed(() => sortCharactersByImportance(store.characters))
 function charPos(id: string) {
   return charPreview.value.nodes.find((n) => n.id === id) ?? { x: 0, y: 0 }
 }

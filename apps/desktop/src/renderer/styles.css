@@ -299,6 +299,16 @@ select option { background: var(--panel); color: var(--text); }
 .mm-canvas { flex: 1; overflow: auto; background: var(--bg); padding: 12px; }
 .mm-svg { display: block; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 .mm-node { cursor: pointer; }
+.mm-node.collapsed > rect { stroke-dasharray: 5 3; }
+.mm-toggle { cursor: pointer; }
+.mm-toggle:hover rect { fill: var(--accent-soft); }
+.mm-stage { position: relative; width: max-content; }
+.mm-rename-input {
+  position: absolute; z-index: 5; height: 40px; box-sizing: border-box;
+  padding: 0 10px; border-radius: 9px; border: 2px solid var(--accent);
+  background: var(--panel); color: var(--text); font-size: 13px; font-family: var(--font);
+  outline: none; box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}
 .mm-detail {
   width: 300px; flex: 0 0 300px; border-left: 1px solid var(--border);
   padding: 14px; overflow: auto; background: var(--panel);
@@ -323,6 +333,11 @@ select option { background: var(--panel); color: var(--text); }
 }
 .graph-node { cursor: pointer; }
 .graph-node.dragging circle { cursor: grabbing; }
+.graph-node-imp { fill: var(--text-dim); }
+.imp-chip { font-weight: 600; }
+.imp-chip.imp-lead { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.imp-chip.imp-support { background: transparent; color: var(--text); }
+.imp-chip.imp-minor { background: transparent; color: var(--text-dim); }
 .graph-empty {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; padding: 24px; pointer-events: none;

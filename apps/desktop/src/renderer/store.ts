@@ -96,6 +96,8 @@ export const useStore = defineStore('inkforge', () => {
   const autoSaveState = ref<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const autoSaveAt = ref(0)
   const autoSavePath = ref('')
+  /** 草稿是否已从磁盘载入完成：子窗口据此延迟挂载编辑组件，避免空 store 抢跑。 */
+  const hydrated = ref(false)
 
   const currentBook = computed(() => books.value.find((b) => b.id === currentBookId.value) ?? null)
   const currentChapter = computed(() => {
@@ -324,7 +326,15 @@ export const useStore = defineStore('inkforge', () => {
 
   function toggleOutline(id: string) {
     const n = outlines.value.find((x) => x.id === id)
-    if (n) n.collapsed = !n.collapsed
+    if (!n) return
+    n.collapsed = !n.collapsed
+    persist()
+  }
+
+  /** 批量展开/收起全部大纲节点（思维导图与大纲视图共用折叠状态）。 */
+  function setAllOutlineCollapsed(collapsed: boolean) {
+    for (const n of outlines.value) n.collapsed = collapsed
+    persist()
   }
 
   function updateOutline(id: string, patch: Partial<OutlineNode>) {
@@ -460,6 +470,7 @@ export const useStore = defineStore('inkforge', () => {
     }
     const pathInfo = await window.inkforge?.draftsPath?.()
     if (pathInfo?.file) autoSavePath.value = pathInfo.file
+    hydrated.value = true
   }
 
   async function exportChapter() {
@@ -553,11 +564,11 @@ export const useStore = defineStore('inkforge', () => {
   return {
     books, characters, relations, outlines, sessions, presets, favoriteNames, recentNames,
     currentBookId, currentChapterId, syncState, statusText,
-    autoSaveState, autoSaveAt, autoSavePath,
+    autoSaveState, autoSaveAt, autoSavePath, hydrated,
     currentBook, currentChapter, totalWords, chapterWords,
     ensureCurrent, createBook, addVolume, renameVolume, addChapter, renameChapter, deleteChapter,
     findChapter, updateContent, formatCurrent, addPreset, addCharacter, updateCharacter, removeCharacter,
-    addRelation, removeRelation, addOutline, removeOutline, toggleOutline, updateOutline,
+    addRelation, removeRelation, addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline,
     rollName, rollNames, setRecentNames, toggleFavorite,
     hydrate, persist, persistNow, flushPersist, applySerialized, exportChapter, exportBook, setSync,
     cloudReady, syncUser, initCloud, cloudSignOut, cloudPushBook, cloudSyncChapter,

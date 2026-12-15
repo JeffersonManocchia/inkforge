@@ -70,45 +70,95 @@
         <button class="btn primary sm" @click="addRoot">+ 根节点</button>
         <button class="btn sm" :disabled="!selectedNode" @click="selectedId && addChild(selectedId)">+ 子节点</button>
         <button class="btn sm danger" :disabled="!selectedNode" @click="selectedId && removeNode(selectedId)">删除节点</button>
-        <span class="hint">点击节点选中，在右侧编辑标题与细纲</span>
+        <span class="hint">单击选中 · 双击节点直接改名 · 节点右侧按钮展开/收起子节点</span>
+        <div class="spacer"></div>
+        <button class="btn sm" @click="store.setAllOutlineCollapsed(false)">全部展开</button>
+        <button class="btn sm" @click="store.setAllOutlineCollapsed(true)">全部收起</button>
       </div>
       <div class="mm-layout">
         <div class="mm-canvas">
-          <svg
+          <div
             v-if="layout.nodes.length"
-            class="mm-svg"
-            :width="Math.max(layout.width, 640)"
-            :height="Math.max(layout.height, 420)"
-            :viewBox="`0 0 ${Math.max(layout.width, 640)} ${Math.max(layout.height, 420)}`"
+            class="mm-stage"
+            :style="{ width: svgW + 'px', height: svgH + 'px' }"
           >
-            <path
-              v-for="(e, i) in layout.edges"
-              :key="'e' + i"
-              :d="edgePath(e.from, e.to)"
-              fill="none"
-              :stroke="branchColor(posOf(e.from).colorIndex)"
-              stroke-width="1.8"
-              opacity="0.65"
-            />
-            <g
-              v-for="n in layout.nodes"
-              :key="n.id"
-              class="mm-node"
-              :transform="`translate(${n.x}, ${n.y - 20})`"
-              @click="selectedId = n.id"
+            <svg
+              class="mm-svg"
+              :width="svgW"
+              :height="svgH"
+              :viewBox="`0 0 ${svgW} ${svgH}`"
+              @click="selectedId = ''"
             >
-              <rect
-                :width="nodeW(n.title)"
-                height="40"
-                rx="9"
-                :fill="branchColor(n.colorIndex)"
-                :fill-opacity="selectedId === n.id ? 0.24 : 0.12"
-                :stroke="branchColor(n.colorIndex)"
-                :stroke-width="selectedId === n.id ? 2.4 : 1.2"
+              <path
+                v-for="(e, i) in layout.edges"
+                :key="'e' + i"
+                :d="edgePath(e.from, e.to)"
+                fill="none"
+                :stroke="branchColor(posOf(e.from).colorIndex)"
+                stroke-width="1.8"
+                opacity="0.65"
               />
-              <text :x="12" y="25" font-size="13" fill="var(--text)">{{ trimTitle(n.title) }}</text>
-            </g>
-          </svg>
+              <g
+                v-for="n in layout.nodes"
+                :key="n.id"
+                class="mm-node"
+                :class="{ selected: selectedId === n.id, collapsed: n.collapsed }"
+                :transform="`translate(${n.x}, ${n.y - 20})`"
+                @click.stop="selectedId = n.id"
+                @dblclick.stop="startRename(n)"
+              >
+                <rect
+                  :width="nodeW(n.title)"
+                  height="40"
+                  rx="9"
+                  :fill="branchColor(n.colorIndex)"
+                  :fill-opacity="selectedId === n.id ? 0.24 : 0.12"
+                  :stroke="branchColor(n.colorIndex)"
+                  :stroke-width="selectedId === n.id ? 2.4 : 1.2"
+                />
+                <text :x="12" y="25" font-size="13" fill="var(--text)">{{ trimTitle(n.title) }}</text>
+                <g
+                  v-if="n.hasChildren"
+                  class="mm-toggle"
+                  @click.stop="toggleNode(n.id)"
+                  @dblclick.stop
+                >
+                  <title>{{ n.collapsed ? `展开 ${n.childCount} 个子节点` : '收起子节点' }}</title>
+                  <rect
+                    :x="nodeW(n.title) - (n.collapsed ? 6 : 4)"
+                    y="-11"
+                    :width="n.collapsed ? 32 : 22"
+                    height="22"
+                    rx="11"
+                    fill="var(--panel)"
+                    :stroke="branchColor(n.colorIndex)"
+                    stroke-width="1.4"
+                  />
+                  <text
+                    :x="nodeW(n.title) + (n.collapsed ? 10 : 7)"
+                    y="4"
+                    text-anchor="middle"
+                    font-size="11"
+                    fill="var(--text)"
+                    style="pointer-events: none"
+                  >{{ n.collapsed ? `+${n.childCount}` : '−' }}</text>
+                </g>
+              </g>
+            </svg>
+            <input
+              v-if="renameNode"
+              ref="renameInput"
+              v-model="renameText"
+              class="mm-rename-input"
+              :style="renameStyle"
+              placeholder="节点标题"
+              @click.stop
+              @dblclick.stop
+              @keydown.enter.prevent="commitRename"
+              @keydown.esc.prevent="cancelRename"
+              @blur="commitRename"
+            />
+          </div>
           <div v-else class="hint" style="padding:24px">还没有大纲节点，点击「+ 根节点」开始。</div>
         </div>
         <div class="mm-detail" v-if="selectedNode">
@@ -140,8 +190,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
-import { buildTree, layoutMindmap, type OutlineNode } from '@inkforge/core'
+import { ref, computed, onMounted, nextTick } from 'vue'
+import { buildTree, layoutMindmap, type OutlineNode, type MindmapNode } from '@inkforge/core'
 import { useStore } from '../store'
 
 const props = defineProps<{ initialMode?: 'outline' | 'mindmap' }>()
@@ -176,7 +226,46 @@ const flatRows = computed<FlatRow[]>(() => {
 })
 
 const layout = computed(() => layoutMindmap(store.outlines, { colWidth: 230, rowHeight: 56, originX: 40, originY: 50 }))
+const svgW = computed(() => Math.max(layout.value.width, 640))
+const svgH = computed(() => Math.max(layout.value.height, 420))
 const selectedNode = computed(() => store.outlines.find((n) => n.id === selectedId.value) ?? null)
+
+// ---- 思维导图节点内联改名 ----
+const renamingId = ref('')
+const renameText = ref('')
+const renameInput = ref<HTMLInputElement | null>(null)
+const renameNode = computed(() => layout.value.nodes.find((n) => n.id === renamingId.value) ?? null)
+const renameStyle = computed(() => {
+  const n = renameNode.value
+  if (!n) return {}
+  return {
+    left: `${n.x}px`,
+    top: `${n.y - 20}px`,
+    width: `${nodeW(renameText.value || n.title)}px`,
+  }
+})
+function startRename(n: MindmapNode) {
+  selectedId.value = n.id
+  renamingId.value = n.id
+  renameText.value = n.title
+  void nextTick(() => {
+    renameInput.value?.focus()
+    renameInput.value?.select()
+  })
+}
+function commitRename() {
+  if (!renamingId.value) return
+  const id = renamingId.value
+  const v = renameText.value.trim()
+  renamingId.value = ''
+  if (v) store.updateOutline(id, { title: v })
+}
+function cancelRename() {
+  renamingId.value = ''
+}
+function toggleNode(id: string) {
+  store.toggleOutline(id)
+}
 
 function posOf(id: string) {
   return layout.value.nodes.find((n) => n.id === id) ?? { x: 0, y: 0, colorIndex: 0, title: '' }

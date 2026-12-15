@@ -3,6 +3,7 @@
  * 提供力导向布局的简化实现（纯数据），桌面端用 SVG 渲染。
  */
 import type { Character, CharacterRelation, ID } from '../types.js'
+import { importanceRadius } from './importance.js'
 
 export interface GraphNode {
   id: ID
@@ -10,6 +11,10 @@ export interface GraphNode {
   color: string
   x: number
   y: number
+  /** 角色重要性（可空），用于图上的档位徽标。 */
+  importance?: string
+  /** 节点半径：由角色重要性换算，主角更大。 */
+  radius: number
 }
 
 export interface GraphEdge {
@@ -37,7 +42,15 @@ export function layoutGraph(
   const n = characters.length
   const nodes: GraphNode[] = characters.map((c, i) => {
     if (typeof c.x === 'number' && typeof c.y === 'number') {
-      return { id: c.id, name: c.name, color: c.color || '#4f7cff', x: c.x, y: c.y }
+      return {
+        id: c.id,
+        name: c.name,
+        color: c.color || '#4f7cff',
+        x: c.x,
+        y: c.y,
+        importance: c.importance,
+        radius: importanceRadius(c.importance),
+      }
     }
     const angle = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2
     return {
@@ -46,6 +59,8 @@ export function layoutGraph(
       color: c.color || '#4f7cff',
       x: cx + Math.cos(angle) * radius,
       y: cy + Math.sin(angle) * radius,
+      importance: c.importance,
+      radius: importanceRadius(c.importance),
     }
   })
   const pinned = new Set(

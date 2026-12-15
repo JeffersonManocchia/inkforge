@@ -13,7 +13,7 @@
       </select>
       <button class="btn sm" @click="closeWindow">关闭</button>
     </div>
-    <div class="win-content">
+    <div v-if="ready" class="win-content">
       <OutlineEditor
         v-if="kind === 'outline' || kind === 'mindmap'"
         :initial-mode="kind === 'mindmap' ? 'mindmap' : 'outline'"
@@ -23,6 +23,7 @@
         <NameGenerator wide />
       </div>
     </div>
+    <div v-else class="hint" style="padding: 24px">正在载入草稿…</div>
   </div>
 </template>
 
@@ -42,6 +43,7 @@ const theme = ref<Theme>(
 )
 
 const store = useStore()
+const ready = ref(false)
 const title = computed(() => {
   switch (kind) {
     case 'outline':
@@ -82,6 +84,7 @@ function onVisibility() {
 onMounted(async () => {
   document.title = `墨铸 · ${title.value}`
   await store.hydrate()
+  ready.value = true
   offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw))
   window.addEventListener('blur', flush)
   window.addEventListener('beforeunload', flush)

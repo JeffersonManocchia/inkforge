@@ -14,18 +14,7 @@ import {
 } from 'docx'
 import type { Book, Chapter, FormatPreset } from '../types.js'
 import { splitIntoBlocks } from '../document/blocks.js'
-
-export const DEFAULT_PRESET: FormatPreset = {
-  id: 'default',
-  name: '起点标准',
-  firstLineIndent: 2,
-  paragraphSpacing: 0,
-  lineSpacing: 1.5,
-  fontSize: 24,
-  fontFamily: '宋体',
-  alignment: 'left',
-  bodyIndentChars: 2,
-}
+import { DEFAULT_PRESET } from './presets.js'
 
 function alignmentOf(a: FormatPreset['alignment']) {
   if (a === 'center') return AlignmentType.CENTER

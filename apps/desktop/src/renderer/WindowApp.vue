@@ -1,0 +1,96 @@
+<template>
+  <div class="win-shell" :data-theme="theme">
+    <div class="win-header">
+      <span class="brand">墨铸</span>
+      <span class="win-title">{{ title }}</span>
+      <div class="spacer" style="flex:1"></div>
+      <span class="hint">{{ autoSaveText }}</span>
+      <select v-model="theme" class="mini-select" title="界面配色">
+        <option value="light">默认</option>
+        <option value="night">夜间</option>
+        <option value="eye">护眼</option>
+        <option value="paper">羊皮纸</option>
+      </select>
+      <button class="btn sm" @click="closeWindow">关闭</button>
+    </div>
+    <div class="win-content">
+      <OutlineEditor
+        v-if="kind === 'outline' || kind === 'mindmap'"
+        :initial-mode="kind === 'mindmap' ? 'mindmap' : 'outline'"
+      />
+      <CharacterWorkspace v-else-if="kind === 'characters'" />
+      <div v-else class="names-window">
+        <NameGenerator wide />
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useStore } from './store'
+import OutlineEditor from './components/OutlineEditor.vue'
+import CharacterWorkspace from './components/CharacterWorkspace.vue'
+import NameGenerator from './components/NameGenerator.vue'
+
+type Theme = 'light' | 'night' | 'eye' | 'paper'
+const params = new URLSearchParams(window.location.search)
+const kind = params.get('win') || 'outline'
+const initTheme = params.get('theme')
+const theme = ref<Theme>(
+  initTheme === 'night' || initTheme === 'eye' || initTheme === 'paper' ? initTheme : 'light'
+)
+
+const store = useStore()
+const title = computed(() => {
+  switch (kind) {
+    case 'outline':
+      return '大纲编辑'
+    case 'mindmap':
+      return '思维导图'
+    case 'characters':
+      return '人物与关系图'
+    case 'names':
+      return '取名器'
+    default:
+      return '独立窗口'
+  }
+})
+
+const autoSaveText = computed(() => {
+  if (store.autoSaveState === 'saving') return '自动保存中…'
+  if (store.autoSaveState === 'error') return '自动保存失败'
+  if (store.autoSaveState === 'saved' && store.autoSaveAt > 0) return `已保存 ${fmtTime(store.autoSaveAt)}`
+  if (store.autoSaveState === 'saved') return '草稿已载入'
+  return '自动保存就绪'
+})
+function fmtTime(ts: number) {
+  return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
+}
+function closeWindow() {
+  window.close()
+}
+
+let offProject: (() => void) | undefined
+function flush() {
+  void store.flushPersist()
+}
+function onVisibility() {
+  if (document.visibilityState === 'hidden') flush()
+}
+
+onMounted(async () => {
+  document.title = `墨铸 · ${title.value}`
+  await store.hydrate()
+  offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw))
+  window.addEventListener('blur', flush)
+  window.addEventListener('beforeunload', flush)
+  document.addEventListener('visibilitychange', onVisibility)
+})
+onUnmounted(() => {
+  offProject?.()
+  window.removeEventListener('blur', flush)
+  window.removeEventListener('beforeunload', flush)
+  document.removeEventListener('visibilitychange', onVisibility)
+})
+</script>

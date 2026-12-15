@@ -36,6 +36,9 @@ export function layoutGraph(
   const radius = opts.radius ?? 180
   const n = characters.length
   const nodes: GraphNode[] = characters.map((c, i) => {
+    if (typeof c.x === 'number' && typeof c.y === 'number') {
+      return { id: c.id, name: c.name, color: c.color || '#4f7cff', x: c.x, y: c.y }
+    }
     const angle = (i / Math.max(1, n)) * Math.PI * 2 - Math.PI / 2
     return {
       id: c.id,
@@ -45,6 +48,11 @@ export function layoutGraph(
       y: cy + Math.sin(angle) * radius,
     }
   })
+  const pinned = new Set(
+    characters
+      .filter((c) => typeof c.x === 'number' && typeof c.y === 'number')
+      .map((c) => c.id)
+  )
   const pos = new Map(nodes.map((node) => [node.id, node]))
   const edges: GraphEdge[] = relations
     .filter((r) => pos.has(r.from) && pos.has(r.to))
@@ -52,7 +60,7 @@ export function layoutGraph(
 
   const iterations = opts.iterations ?? 60
   for (let it = 0; it < iterations; it++) {
-    // 节点间斥力
+    // 节点间斥力（手动固定坐标的节点不参与位移）
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const a = nodes[i]
@@ -69,10 +77,14 @@ export function layoutGraph(
         const d = Math.sqrt(d2)
         const fx = (dx / d) * force
         const fy = (dy / d) * force
-        a.x += fx
-        a.y += fy
-        b.x -= fx
-        b.y -= fy
+        if (!pinned.has(a.id)) {
+          a.x += fx
+          a.y += fy
+        }
+        if (!pinned.has(b.id)) {
+          b.x -= fx
+          b.y -= fy
+        }
       }
     }
     // 边的引力
@@ -83,13 +95,18 @@ export function layoutGraph(
       const dy = b.y - a.y
       const d = Math.max(1, Math.hypot(dx, dy))
       const force = (d - 140) * 0.02
-      a.x += (dx / d) * force
-      a.y += (dy / d) * force
-      b.x -= (dx / d) * force
-      b.y -= (dy / d) * force
+      if (!pinned.has(a.id)) {
+        a.x += (dx / d) * force
+        a.y += (dy / d) * force
+      }
+      if (!pinned.has(b.id)) {
+        b.x -= (dx / d) * force
+        b.y -= (dy / d) * force
+      }
     }
     // 向中心的弱回拉，避免整体漂移
     for (const node of nodes) {
+      if (pinned.has(node.id)) continue
       node.x += (cx - node.x) * 0.01
       node.y += (cy - node.y) * 0.01
     }

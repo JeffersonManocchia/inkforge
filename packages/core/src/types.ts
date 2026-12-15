@@ -51,6 +51,9 @@ export interface Character {
   description?: string
   color: string
   aliases: string[]
+  /** 人物关系图中的手动坐标（独立窗口拖动节点后写回，未设置时自动环形布局）。 */
+  x?: number
+  y?: number
 }
 
 export type RelationKind = '亲属' | '师徒' | '盟友' | '敌对' | '爱慕' | '君臣' | '其他'
@@ -103,6 +106,8 @@ export interface FormatPreset {
   fontFamily: string
   alignment: 'left' | 'justify' | 'center'
   bodyIndentChars: number
+  /** 一键排版时是否在段落之间插入空行；缺省时沿用界面勾选值。 */
+  blankBetweenParagraphs?: boolean
 }
 
 export interface WritingGoal {
@@ -120,4 +125,5 @@ export interface ProjectData {
   outlines: OutlineNode[]
   sessions: WritingSession[]
   presets: FormatPreset[]
+  favoriteNames?: import('./names/generator.js').GeneratedName[]
 }

@@ -6,3 +6,6 @@ out/
 .vscode/
 *.tsbuildinfo
 coverage/
+
+# 自动保存草稿（用户本地数据）
+drafts/

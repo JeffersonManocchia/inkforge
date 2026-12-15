@@ -634,6 +634,9 @@ async function doCloudSignOut() {
 function flushDraft() {
   void store.flushPersist()
 }
+function flushDraftSync() {
+  store.flushPersistSync()
+}
 
 watch(presetId, (id) => {
   const p = store.presets.find((x) => x.id === id)
@@ -668,13 +671,13 @@ onMounted(async () => {
     checkLock()
   }, 1000)
   window.addEventListener('blur', flushDraft)
-  window.addEventListener('beforeunload', flushDraft)
+  window.addEventListener('beforeunload', flushDraftSync)
 })
 onUnmounted(() => {
   offProject?.()
   if (clockTimer) clearInterval(clockTimer)
   if (tick) clearInterval(tick)
   window.removeEventListener('blur', flushDraft)
-  window.removeEventListener('beforeunload', flushDraft)
+  window.removeEventListener('beforeunload', flushDraftSync)
 })
 </script>

@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 const api = {
   loadProject: () => ipcRenderer.invoke('project:load'),
   saveProject: (payload: string) => ipcRenderer.invoke('project:save', payload),
+  /** 同步保存：窗口关闭（beforeunload）时使用，确保退出前完成落盘。 */
+  saveProjectSync: (payload: string) => ipcRenderer.sendSync('project:save-sync', payload),
   draftsPath: () => ipcRenderer.invoke('project:drafts-path'),
   exportDocx: (bytes: number[], name: string) => ipcRenderer.invoke('export:save-docx', bytes, name),
   exportJson: (payload: string, name: string) => ipcRenderer.invoke('project:export-json', payload, name),

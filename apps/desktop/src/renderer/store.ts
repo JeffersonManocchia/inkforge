@@ -388,16 +388,18 @@ export const useStore = defineStore('inkforge', () => {
       clearTimeout(saveTimer)
       saveTimer = null
     }
+    // 尚未完成草稿加载时不允许写入，避免用空状态覆盖磁盘上的数据
+    if (!hydrated.value) return
     autoSaveState.value = 'saving'
     try {
       const payload = JSON.stringify(serialize())
       const r = await window.inkforge?.saveProject(payload)
-      if (r && r.ok === false) {
+      if (!r || r.ok === false) {
         autoSaveState.value = 'error'
         return
       }
-      autoSaveAt.value = (r && r.savedAt) || Date.now()
-      if (r && r.path) autoSavePath.value = r.path
+      autoSaveAt.value = r.savedAt || Date.now()
+      if (r.path) autoSavePath.value = r.path
       autoSaveState.value = 'saved'
     } catch {
       autoSaveState.value = 'error'
@@ -405,6 +407,7 @@ export const useStore = defineStore('inkforge', () => {
   }
 
   function persist(): void {
+    if (!hydrated.value) return
     autoSaveState.value = 'saving'
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
@@ -415,6 +418,31 @@ export const useStore = defineStore('inkforge', () => {
 
   async function flushPersist(): Promise<void> {
     await persistNow()
+  }
+
+  /**
+   * 同步落盘：窗口关闭/卸载（beforeunload）时调用。
+   * 用同步 IPC 确保进程退出前写入完成，避免异步写入被退出打断。
+   */
+  function flushPersistSync(): void {
+    if (saveTimer) {
+      clearTimeout(saveTimer)
+      saveTimer = null
+    }
+    if (!hydrated.value) return
+    try {
+      const payload = JSON.stringify(serialize())
+      const r = window.inkforge?.saveProjectSync?.(payload)
+      if (r && r.ok) {
+        autoSaveState.value = 'saved'
+        autoSaveAt.value = r.savedAt || Date.now()
+        if (r.path) autoSavePath.value = r.path
+        return
+      }
+    } catch {
+      /* 同步通道不可用时退回异步保存 */
+    }
+    void persistNow()
   }
 
   /** 应用来自其它窗口的更新，不触发回写，避免窗口间循环广播。 */
@@ -570,7 +598,7 @@ export const useStore = defineStore('inkforge', () => {
     findChapter, updateContent, formatCurrent, addPreset, addCharacter, updateCharacter, removeCharacter,
     addRelation, removeRelation, addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline,
     rollName, rollNames, setRecentNames, toggleFavorite,
-    hydrate, persist, persistNow, flushPersist, applySerialized, exportChapter, exportBook, setSync,
+    hydrate, persist, persistNow, flushPersist, flushPersistSync, applySerialized, exportChapter, exportBook, setSync,
     cloudReady, syncUser, initCloud, cloudSignOut, cloudPushBook, cloudSyncChapter,
   }
 })

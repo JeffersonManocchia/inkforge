@@ -77,6 +77,9 @@ let offProject: (() => void) | undefined
 function flush() {
   void store.flushPersist()
 }
+function flushSync() {
+  store.flushPersistSync()
+}
 function onVisibility() {
   if (document.visibilityState === 'hidden') flush()
 }
@@ -87,13 +90,13 @@ onMounted(async () => {
   ready.value = true
   offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw))
   window.addEventListener('blur', flush)
-  window.addEventListener('beforeunload', flush)
+  window.addEventListener('beforeunload', flushSync)
   document.addEventListener('visibilitychange', onVisibility)
 })
 onUnmounted(() => {
   offProject?.()
   window.removeEventListener('blur', flush)
-  window.removeEventListener('beforeunload', flush)
+  window.removeEventListener('beforeunload', flushSync)
   document.removeEventListener('visibilitychange', onVisibility)
 })
 </script>

@@ -8,8 +8,8 @@ import {
   type BrowserWindowConstructorOptions,
   type MenuItemConstructorOptions,
 } from 'electron'
-import { writeFile, readFile, mkdir } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { writeFile, readFile, mkdir, rename } from 'node:fs/promises'
+import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 
 let mainWindow: BrowserWindow | null = null
@@ -210,12 +210,59 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
+// 退出前等待正在进行的草稿写入完成，避免写到一半被退出打断（曾导致草稿被截断为 0 字节）
+app.on('before-quit', (e) => {
+  if (quitting) return
+  if (pendingSaves > 0) {
+    e.preventDefault()
+    quitting = true
+    void saveChain.then(() => app.exit(0))
+  }
+})
+
 // ------------------------------------------------------------------ 项目读写 / 自动保存
+
+/**
+ * 原子写入：先写临时文件再重命名覆盖，进程中途退出也不会破坏原草稿。
+ * （直接 writeFile 会先截断原文件，若此刻进程退出，草稿就变成了 0 字节。）
+ */
+async function atomicWrite(file: string, payload: string): Promise<void> {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  await writeFile(tmp, payload, 'utf-8')
+  await rename(tmp, file)
+}
+
+function atomicWriteSync(file: string, payload: string): void {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  writeFileSync(tmp, payload, 'utf-8')
+  renameSync(tmp, file)
+}
+
+/** 保存写入串行队列 + 序号，保证多窗口并发保存时后发的更新不被先发的覆盖。 */
+let saveChain: Promise<unknown> = Promise.resolve()
+let pendingSaves = 0
+let latestSeq = 0
+let writtenSeq = 0
+let quitting = false
+
+/** 校验保存负载：只接受合法 JSON 对象，拒绝空串/损坏内容覆盖草稿。 */
+function validPayload(payload: unknown): payload is string {
+  if (typeof payload !== 'string' || payload.trim().length < 2) return false
+  try {
+    const v = JSON.parse(payload)
+    return !!v && typeof v === 'object'
+  } catch {
+    return false
+  }
+}
 
 ipcMain.handle('project:load', async () => {
   try {
-    const file = existsSync(draftFile()) ? draftFile() : legacyDataFile()
+    let file = draftFile()
+    // 草稿文件缺失或为空（例如上次异常退出）时，回退读取旧的 userData 存档
+    if (!existsSync(file) || statSync(file).size === 0) file = legacyDataFile()
     const raw = await readFile(file, 'utf-8')
+    if (!raw || !raw.trim()) return { ok: false, data: null }
     return { ok: true, data: raw, path: file }
   } catch {
     return { ok: false, data: null }
@@ -223,20 +270,52 @@ ipcMain.handle('project:load', async () => {
 })
 
 ipcMain.handle('project:save', async (e, payload: string) => {
+  if (!validPayload(payload)) return { ok: false, error: 'empty-or-invalid-payload' }
+  const sender = e.sender
+  const mySeq = ++latestSeq
+  pendingSaves++
+  const run = saveChain
+    .then(async () => {
+      if (mySeq < writtenSeq) return { ok: true, skipped: true, savedAt: Date.now() }
+      const dir = draftsDir()
+      await mkdir(dir, { recursive: true })
+      const file = draftFile()
+      await atomicWrite(file, payload)
+      writtenSeq = mySeq
+      // 通知其它窗口：数据已更新（避免互相覆盖）
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed() || w.webContents === sender) continue
+        w.webContents.send('project:updated', payload)
+      }
+      return { ok: true, path: file, savedAt: Date.now() }
+    })
+    .catch((err) => ({ ok: false, error: String(err) }))
+  saveChain = run.then(
+    () => { pendingSaves-- },
+    () => { pendingSaves-- }
+  )
+  return run
+})
+
+/**
+ * 同步保存通道：窗口 beforeunload 时使用。
+ * 同步 IPC 保证在窗口销毁/进程退出之前完成落盘，不受退出时序影响。
+ */
+ipcMain.on('project:save-sync', (e, payload: unknown) => {
+  if (!validPayload(payload)) {
+    e.returnValue = { ok: false, error: 'empty-or-invalid-payload' }
+    return
+  }
+  const mySeq = ++latestSeq
   try {
     const dir = draftsDir()
-    await mkdir(dir, { recursive: true })
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true })
     const file = draftFile()
-    await writeFile(file, payload, 'utf-8')
-    // 通知其它窗口：数据已更新（避免互相覆盖）
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (w.isDestroyed()) continue
-      if (w.webContents === e.sender) continue
-      w.webContents.send('project:updated', payload)
-    }
-    return { ok: true, path: file, savedAt: Date.now() }
+    atomicWriteSync(file, payload)
+    writtenSeq = mySeq
+    e.returnValue = { ok: true, path: file, savedAt: Date.now() }
   } catch (err) {
-    return { ok: false, error: String(err) }
+    e.returnValue = { ok: false, error: String(err) }
   }
 })
 

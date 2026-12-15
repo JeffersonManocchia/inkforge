@@ -48,7 +48,7 @@
       </div>
 
       <div class="main">
-        <aside class="sidebar">
+        <aside class="sidebar" :style="sidebarStyle">
           <div class="sidebar-head">
             <span class="section-label">目录</span>
             <div class="row">
@@ -99,6 +99,17 @@
           </div>
         </aside>
 
+        <div
+          class="resizer resizer-left"
+          :class="{ dragging: resizingSide === 'left' }"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整左侧目录宽度"
+          title="拖动调整目录宽度（最大 420px，双击恢复默认）"
+          @pointerdown.prevent="startResize('left', $event)"
+          @dblclick="resetSidebarWidth"
+        ></div>
+
         <section class="editor-area">
           <div class="toolbar">
             <button class="btn sm" @click="formatCurrent">一键排版</button>
@@ -124,7 +135,83 @@
               />
             </div>
 
-            <aside class="right-panel" :class="{ open: rightOpen }">
+            <div
+              class="resizer resizer-right"
+              :class="{ dragging: resizingSide === 'right' }"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整右侧工具栏宽度"
+              title="拖动调整右侧工具栏宽度（最大 6 列选项，双击恢复默认）"
+              @pointerdown.prevent="startResize('right', $event)"
+              @dblclick="resetRightToolsWidth"
+            ></div>
+
+            <div class="right-dock">
+              <!-- 右侧竖排工具栏：所有非文本编辑功能集中在这里 -->
+              <nav class="right-tools" :style="rtStyle" aria-label="右侧工具栏">
+                <div class="rt-group">
+                  <span class="rt-group-label">工作台</span>
+                  <button class="rt-btn" title="大纲编辑（独立窗口）" @click="openWindow('outline')">
+                    <span class="rt-ico">▤</span><span class="rt-txt">大纲</span>
+                  </button>
+                  <button class="rt-btn" title="思维导图（独立窗口）" @click="openWindow('mindmap')">
+                    <span class="rt-ico">⌘</span><span class="rt-txt">导图</span>
+                  </button>
+                  <button class="rt-btn" title="人物与关系图（独立窗口）" @click="openWindow('characters')">
+                    <span class="rt-ico">◉</span><span class="rt-txt">人物</span>
+                  </button>
+                  <button class="rt-btn" title="取名器（独立窗口）" @click="openWindow('names')">
+                    <span class="rt-ico">✦</span><span class="rt-txt">取名</span>
+                  </button>
+                  <button class="rt-btn" title="小说节点 · 细纲与完成度（独立窗口）" @click="openWindow('storynodes')">
+                    <span class="rt-ico">▦</span><span class="rt-txt">节点</span>
+                  </button>
+                </div>
+                <div class="rt-group">
+                  <span class="rt-group-label">辅助</span>
+                  <button class="rt-btn" title="灵感随笔（独立窗口）" @click="openWindow('notes')">
+                    <span class="rt-ico">✎</span><span class="rt-txt">灵感</span>
+                  </button>
+                  <button class="rt-btn" title="敏感词检测" @click="sensitiveOpen = true">
+                    <span class="rt-ico">⚠</span><span class="rt-txt">敏感词</span>
+                  </button>
+                  <button class="rt-btn" title="时光机 · 历史版本" @click="historyOpen = true">
+                    <span class="rt-ico">↺</span><span class="rt-txt">时光机</span>
+                  </button>
+                  <button class="rt-btn" :class="{ active: pomoOpen }" title="番茄钟" @click="pomoOpen = !pomoOpen">
+                    <span class="rt-ico">◷</span><span class="rt-txt">番茄钟</span>
+                  </button>
+                  <button class="rt-btn" title="稿费预测" @click="feeOpen = true">
+                    <span class="rt-ico">¥</span><span class="rt-txt">稿费</span>
+                  </button>
+                  <button class="rt-btn" title="强制锁定（字数/时长）" @click="lockOpen = true">
+                    <span class="rt-ico">锁</span><span class="rt-txt">锁定</span>
+                  </button>
+                </div>
+                <div class="rt-group">
+                  <span class="rt-group-label">输出</span>
+                  <button class="rt-btn" title="云端同步" @click="openSync">
+                    <span class="rt-ico">☁</span><span class="rt-txt">同步</span>
+                  </button>
+                  <button class="rt-btn" title="把当前章节导出为 Word" @click="doExportChapter">
+                    <span class="rt-ico">↓</span><span class="rt-txt">本章</span>
+                  </button>
+                  <button class="rt-btn" title="把整本书导出为 Word" @click="doExportBook">
+                    <span class="rt-ico">⇩</span><span class="rt-txt">整书</span>
+                  </button>
+                </div>
+                <div class="spacer"></div>
+                <button
+                  class="rt-btn rt-preview"
+                  :class="{ active: rightOpen }"
+                  title="展开 / 收起工作台预览"
+                  @click="rightOpen = !rightOpen"
+                >
+                  <span class="rt-ico">◫</span><span class="rt-txt">预览</span>
+                </button>
+              </nav>
+
+            <aside class="right-panel" :class="{ open: rightOpen }" :style="rightPanelStyle">
               <div class="inner">
                 <div class="panel-head">
                   <span class="section-label">工作台预览</span>
@@ -280,69 +367,7 @@
               </div>
             </aside>
 
-            <!-- 右侧竖排工具栏：所有非文本编辑功能集中在这里 -->
-            <nav class="right-tools" aria-label="右侧工具栏">
-              <div class="rt-group">
-                <span class="rt-group-label">工作台</span>
-                <button class="rt-btn" title="大纲编辑（独立窗口）" @click="openWindow('outline')">
-                  <span class="rt-ico">▤</span><span class="rt-txt">大纲</span>
-                </button>
-                <button class="rt-btn" title="思维导图（独立窗口）" @click="openWindow('mindmap')">
-                  <span class="rt-ico">⌘</span><span class="rt-txt">导图</span>
-                </button>
-                <button class="rt-btn" title="人物与关系图（独立窗口）" @click="openWindow('characters')">
-                  <span class="rt-ico">◉</span><span class="rt-txt">人物</span>
-                </button>
-                <button class="rt-btn" title="取名器（独立窗口）" @click="openWindow('names')">
-                  <span class="rt-ico">✦</span><span class="rt-txt">取名</span>
-                </button>
-                <button class="rt-btn" title="小说节点 · 细纲与完成度（独立窗口）" @click="openWindow('storynodes')">
-                  <span class="rt-ico">▦</span><span class="rt-txt">节点</span>
-                </button>
-              </div>
-              <div class="rt-group">
-                <span class="rt-group-label">辅助</span>
-                <button class="rt-btn" title="灵感随笔（独立窗口）" @click="openWindow('notes')">
-                  <span class="rt-ico">✎</span><span class="rt-txt">灵感</span>
-                </button>
-                <button class="rt-btn" title="敏感词检测" @click="sensitiveOpen = true">
-                  <span class="rt-ico">⚠</span><span class="rt-txt">敏感词</span>
-                </button>
-                <button class="rt-btn" title="时光机 · 历史版本" @click="historyOpen = true">
-                  <span class="rt-ico">↺</span><span class="rt-txt">时光机</span>
-                </button>
-                <button class="rt-btn" :class="{ active: pomoOpen }" title="番茄钟" @click="pomoOpen = !pomoOpen">
-                  <span class="rt-ico">◷</span><span class="rt-txt">番茄钟</span>
-                </button>
-                <button class="rt-btn" title="稿费预测" @click="feeOpen = true">
-                  <span class="rt-ico">¥</span><span class="rt-txt">稿费</span>
-                </button>
-                <button class="rt-btn" title="强制锁定（字数/时长）" @click="lockOpen = true">
-                  <span class="rt-ico">锁</span><span class="rt-txt">锁定</span>
-                </button>
-              </div>
-              <div class="rt-group">
-                <span class="rt-group-label">输出</span>
-                <button class="rt-btn" title="云端同步" @click="openSync">
-                  <span class="rt-ico">☁</span><span class="rt-txt">同步</span>
-                </button>
-                <button class="rt-btn" title="把当前章节导出为 Word" @click="doExportChapter">
-                  <span class="rt-ico">↓</span><span class="rt-txt">本章</span>
-                </button>
-                <button class="rt-btn" title="把整本书导出为 Word" @click="doExportBook">
-                  <span class="rt-ico">⇩</span><span class="rt-txt">整书</span>
-                </button>
-              </div>
-              <div class="spacer"></div>
-              <button
-                class="rt-btn rt-preview"
-                :class="{ active: rightOpen }"
-                title="展开 / 收起工作台预览"
-                @click="rightOpen = !rightOpen"
-              >
-                <span class="rt-ico">◫</span><span class="rt-txt">预览</span>
-              </button>
-            </nav>
+            </div>
           </div>
 
           <div class="statusbar">
@@ -579,6 +604,132 @@ function toggleNight() {
 const view = ref<'library' | 'editor'>('library')
 const richRef = ref<InstanceType<typeof RichEditor> | null>(null)
 const rightOpen = ref(false)
+
+// ---- 可拖拽布局：左侧目录 / 右侧工具栏（均设最大宽度，并持久化到本地） ----
+const LAYOUT_LS_KEY = 'inkforge.layout'
+const SIDEBAR_DEFAULT = 238
+const SIDEBAR_MIN = 170
+/** 左侧目录最大宽度。 */
+const SIDEBAR_MAX = 420
+/** 右侧工具栏默认/最小宽度（默认 2 列，最小 1 列）。 */
+const RT_DEFAULT = 132
+const RT_MIN = 72
+/** 右侧工具栏最多一行 6 个选项：最大宽度 = 6 列 × 单列最小宽 + 间距 + 内边距。 */
+const RT_COLS_MAX = 6
+const RT_COL_MIN = 56
+const RT_GAP = 4
+const RT_PAD = 6
+const RT_MAX = RT_COLS_MAX * RT_COL_MIN + (RT_COLS_MAX - 1) * RT_GAP + RT_PAD * 2
+/** 编辑区最小保留宽度，防止两侧拖满把正文挤没。 */
+const EDITOR_MIN_W = 340
+
+const winW = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+const sidebarW = ref(SIDEBAR_DEFAULT)
+const rtWidth = ref(RT_DEFAULT)
+const resizingSide = ref<'left' | 'right' | null>(null)
+/** 预览面板宽度随窗口收缩（280~360px）。 */
+function previewWidthFor(vw: number): number {
+  return Math.min(360, Math.max(280, Math.round(vw * 0.32)))
+}
+const previewW = computed(() => previewWidthFor(winW.value))
+const rightDockW = computed(() => rtWidth.value + (rightOpen.value ? previewW.value : 0))
+const rtCols = computed(() =>
+  Math.max(
+    1,
+    Math.min(RT_COLS_MAX, Math.floor((rtWidth.value - RT_PAD * 2 + RT_GAP) / (RT_COL_MIN + RT_GAP)))
+  )
+)
+const sidebarStyle = computed(() => `width:${sidebarW.value}px;flex-basis:${sidebarW.value}px`)
+const rtStyle = computed(
+  () => `width:${rtWidth.value}px;flex-basis:${rtWidth.value}px;--rt-cols:${rtCols.value}`
+)
+const rightPanelStyle = computed(() => {
+  const w = rightOpen.value ? previewW.value : 0
+  return `width:${w}px;flex-basis:${w}px`
+})
+
+function clampSidebar(w: number): number {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : winW.value
+  const dock = rtWidth.value + (rightOpen.value ? previewWidthFor(vw) : 0)
+  const maxByEditor = vw - dock - EDITOR_MIN_W
+  const upper = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, maxByEditor))
+  return Math.round(Math.max(SIDEBAR_MIN, Math.min(w, upper)))
+}
+function clampRightTools(w: number): number {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : winW.value
+  const preview = rightOpen.value ? previewWidthFor(vw) : 0
+  const maxByEditor = vw - sidebarW.value - preview - EDITOR_MIN_W
+  const upper = Math.max(RT_MIN, Math.min(RT_MAX, maxByEditor))
+  return Math.round(Math.max(RT_MIN, Math.min(w, upper)))
+}
+function resetSidebarWidth() {
+  sidebarW.value = clampSidebar(SIDEBAR_DEFAULT)
+}
+function resetRightToolsWidth() {
+  rtWidth.value = clampRightTools(RT_DEFAULT)
+}
+
+let resizeStartX = 0
+let resizeStartW = 0
+function startResize(side: 'left' | 'right', e: PointerEvent) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  resizingSide.value = side
+  resizeStartX = e.clientX
+  resizeStartW = side === 'left' ? sidebarW.value : rtWidth.value
+  document.body.classList.add('is-resizing')
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', stopResize)
+  window.addEventListener('pointercancel', stopResize)
+}
+function onResizeMove(e: PointerEvent) {
+  if (!resizingSide.value) return
+  const dx = e.clientX - resizeStartX
+  if (resizingSide.value === 'left') sidebarW.value = clampSidebar(resizeStartW + dx)
+  else rtWidth.value = clampRightTools(resizeStartW - dx)
+}
+function stopResize() {
+  if (!resizingSide.value) return
+  resizingSide.value = null
+  document.body.classList.remove('is-resizing')
+  window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('pointerup', stopResize)
+  window.removeEventListener('pointercancel', stopResize)
+  saveLayout()
+}
+function saveLayout() {
+  try {
+    localStorage.setItem(
+      LAYOUT_LS_KEY,
+      JSON.stringify({ sidebarW: sidebarW.value, rtWidth: rtWidth.value, rightOpen: rightOpen.value })
+    )
+  } catch {
+    /* 忽略存储失败 */
+  }
+}
+function loadLayout() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_LS_KEY)
+    if (!raw) return
+    const v = JSON.parse(raw) as { sidebarW?: unknown; rtWidth?: unknown; rightOpen?: unknown }
+    if (typeof v.sidebarW === 'number' && Number.isFinite(v.sidebarW)) sidebarW.value = v.sidebarW
+    if (typeof v.rtWidth === 'number' && Number.isFinite(v.rtWidth)) rtWidth.value = v.rtWidth
+    if (typeof v.rightOpen === 'boolean') rightOpen.value = v.rightOpen
+  } catch {
+    /* 忽略损坏的布局记录 */
+  }
+}
+function reclampLayout() {
+  sidebarW.value = clampSidebar(sidebarW.value)
+  rtWidth.value = clampRightTools(rtWidth.value)
+}
+function onWinResize() {
+  winW.value = window.innerWidth
+  reclampLayout()
+}
+watch([sidebarW, rtWidth, rightOpen], saveLayout)
+watch(rightOpen, () => {
+  void nextTick(reclampLayout)
+})
 const collapsedVolumes = reactive<Record<string, boolean>>({})
 const clock = ref('')
 
@@ -1039,7 +1190,10 @@ async function handleExternalInsert(text: string) {
 }
 
 onMounted(async () => {
+  loadLayout()
   await store.hydrate()
+  onWinResize()
+  window.addEventListener('resize', onWinResize)
   if (!store.presets.some((p) => p.id === presetId.value)) {
     presetId.value = store.presets[0]?.id ?? 'default'
   }
@@ -1066,6 +1220,8 @@ onMounted(async () => {
   window.addEventListener('beforeunload', flushDraftSync)
 })
 onUnmounted(() => {
+  stopResize()
+  window.removeEventListener('resize', onWinResize)
   offProject?.()
   offClose?.()
   offInsert?.()

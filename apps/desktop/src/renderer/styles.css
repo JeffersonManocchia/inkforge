@@ -88,9 +88,24 @@ select option { background: var(--panel); color: var(--text); }
 .main { flex: 1; display: flex; min-height: 0; }
 .sidebar {
   width: 238px; flex: 0 0 238px; background: var(--panel);
-  border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  display: flex; flex-direction: column; min-width: 0;
   color: var(--text);
 }
+
+/* ---- 可拖拽分隔条（左侧目录 / 右侧工具栏） ---- */
+.resizer {
+  position: relative; z-index: 8; flex: 0 0 7px; width: 7px;
+  margin: 0 -3px; cursor: col-resize; touch-action: none; background: transparent;
+}
+.resizer::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px;
+  background: var(--border); transition: background .15s, width .15s, left .15s;
+}
+.resizer:hover::after, .resizer.dragging::after {
+  left: 2px; width: 3px; background: var(--accent);
+}
+body.is-resizing, body.is-resizing * { cursor: col-resize !important; }
+body.is-resizing { user-select: none !important; }
 .sidebar-head {
   padding: 10px 12px; border-bottom: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
@@ -161,13 +176,14 @@ select option { background: var(--panel); color: var(--text); }
 .rich-content span { white-space: pre-wrap; }
 
 /* 右侧工作台：只做只读预览，点击打开独立窗口 */
+.right-dock { display: flex; align-items: stretch; flex: 0 0 auto; min-height: 0; min-width: 0; }
 .right-panel {
-  width: 0; flex: 0 0 0; border-left: 1px solid var(--border);
+  width: 0; flex: 0 0 0; border-left: none;
   background: var(--panel); overflow: hidden; transition: width .2s, flex-basis .2s;
   color: var(--text);
 }
-.right-panel.open { width: 360px; flex-basis: 360px; }
-.right-panel .inner { width: 360px; height: 100%; display: flex; flex-direction: column; }
+.right-panel.open { border-left: 1px solid var(--border); }
+.right-panel .inner { width: 100%; height: 100%; display: flex; flex-direction: column; }
 .panel-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 10px 12px; border-bottom: 1px solid var(--border); flex: 0 0 auto;
@@ -600,30 +616,36 @@ select option { background: var(--panel); color: var(--text); }
    第 5 轮新增：右侧竖排工具栏 / 小说节点工作台
    ============================================================ */
 
-/* ---- 右侧竖排工具栏（所有非文本编辑功能） ---- */
+/* ---- 右侧工具栏（放大版；宽度可拖拽，宽时按网格换行，最多 6 列） ---- */
 .right-tools {
-  width: 58px; flex: 0 0 58px; border-left: 1px solid var(--border);
+  width: 132px; flex: 0 0 auto; min-height: 0; min-width: 0;
   background: var(--panel); color: var(--text);
-  display: flex; flex-direction: column; align-items: stretch; gap: 3px;
-  padding: 6px 4px 8px; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; align-items: stretch; gap: 2px;
+  padding: 8px 6px 10px; overflow-y: auto; overflow-x: hidden;
 }
-.rt-group { display: flex; flex-direction: column; gap: 2px; padding-bottom: 4px; border-bottom: 1px dashed var(--border); }
+.rt-group {
+  display: grid; grid-template-columns: repeat(var(--rt-cols, 2), minmax(0, 1fr));
+  gap: 4px; padding: 2px 0 8px; border-bottom: 1px dashed var(--border);
+}
 .rt-group:last-of-type { border-bottom: none; }
 .rt-group-label {
-  font-size: 9.5px; color: var(--text-dim); text-align: center; letter-spacing: 1px;
-  padding: 2px 0 1px; user-select: none;
+  grid-column: 1 / -1; font-size: 10.5px; font-weight: 600; color: var(--text-dim);
+  text-align: center; letter-spacing: 1.5px; padding: 2px 0 1px; user-select: none;
 }
 .rt-btn {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
-  border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text);
-  padding: 5px 0 4px; font-size: 10px; line-height: 1.2; cursor: pointer; transition: .15s;
-  flex: 0 0 auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  width: 100%; min-width: 0; height: 54px;
+  border: 1px solid transparent; border-radius: 9px; background: transparent; color: var(--text);
+  padding: 5px 2px; font-size: 11.5px; line-height: 1.15; cursor: pointer; transition: .15s;
 }
 .rt-btn:hover { background: var(--panel-2); border-color: var(--border); color: var(--accent); }
 .rt-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.rt-ico { font-size: 15px; line-height: 1.15; }
-.rt-txt { white-space: nowrap; }
-.rt-preview { margin-top: 2px; border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; padding-top: 6px; }
+.rt-ico { font-size: 20px; line-height: 1; }
+.rt-txt { font-size: 11.5px; white-space: nowrap; }
+.rt-preview {
+  margin-top: 2px; height: 50px; border-top: 1px solid var(--border);
+  border-radius: 0 0 9px 9px; padding-top: 6px; flex: 0 0 auto;
+}
 .right-tools .spacer { flex: 1 1 auto; min-height: 2px; }
 
 /* ---- 小说节点窗口 ---- */

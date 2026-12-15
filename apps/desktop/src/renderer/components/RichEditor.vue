@@ -177,6 +177,45 @@ function insertDivider() {
   onInput()
 }
 
+/** 供外部（小说节点窗口）把选中的细纲文本插入当前光标处；没有光标时追加到末尾。 */
+function insertExternalText(text: string) {
+  const el = editorRef.value
+  if (!el || !text) return
+  el.focus()
+  const sel = window.getSelection()
+  let range: Range | null = null
+  if (savedRange && el.contains(savedRange.commonAncestorContainer)) range = savedRange.cloneRange()
+  else if (sel && sel.rangeCount && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+    range = sel.getRangeAt(0).cloneRange()
+  }
+  if (!range) {
+    range = document.createRange()
+    range.selectNodeContents(el)
+    range.collapse(false)
+  }
+  range.deleteContents()
+  const frag = document.createDocumentFragment()
+  const parts = text.replace(/\r\n/g, '\n').split('\n')
+  parts.forEach((part, i) => {
+    if (i > 0) frag.appendChild(document.createElement('br'))
+    if (part) frag.appendChild(document.createTextNode(part))
+  })
+  const last = frag.lastChild
+  range.insertNode(frag)
+  if (last) {
+    range.setStartAfter(last)
+    range.collapse(true)
+  } else {
+    range.collapse(false)
+  }
+  if (sel) {
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+  savedRange = range.cloneRange()
+  onInput()
+}
+
 function saveSelection() {
   const el = editorRef.value
   if (!el) return
@@ -252,5 +291,10 @@ onUnmounted(() => {
   if (onSelChange) document.removeEventListener('selectionchange', onSelChange)
 })
 
-defineExpose({ reload, syncIfStale, focusEditor: () => editorRef.value?.focus() })
+defineExpose({
+  reload,
+  syncIfStale,
+  insertExternalText,
+  focusEditor: () => editorRef.value?.focus(),
+})
 </script>

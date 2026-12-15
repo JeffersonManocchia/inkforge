@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { htmlToPlain, normalizeColor, parseRichLines, plainToHtml } from './rich.js'
+import { applyLayoutRich, hasInlineFormat, htmlToPlain, normalizeColor, parseRichLines, plainToHtml } from './rich.js'
 import { buildChapterDocx } from './format/exporter.js'
 import { forecastFee } from './stats/forecast.js'
 import { parseSensitiveWordList, scanSensitive } from './sensitive.js'
@@ -85,4 +85,29 @@ test('敏感词扫描与词库解析', () => {
   assert.equal(r.total, 2)
   assert.equal(r.wordCount, 1)
   assert.ok(r.hits[0].context.includes('加微信'))
+})
+
+test('hasInlineFormat 区分行内格式与纯 <br>', () => {
+  assert.equal(hasInlineFormat('a<br>b'), false)
+  assert.equal(hasInlineFormat('<div>a</div><div>b</div>'), false)
+  assert.equal(hasInlineFormat('<b>粗</b>'), true)
+  assert.equal(hasInlineFormat('<span style="color:#ff0000">红</span>'), true)
+})
+
+test('applyLayoutRich 保留行内格式并重排缩进/空行', () => {
+  const html = '<span style="font-weight:bold;color:#ff0000">红字粗体</span>普通<i>斜体</i><br>  第二段<u>下划线</u>  '
+  const r = applyLayoutRich(html, { indentChars: 2, blankBetweenParagraphs: true, trimTrailingSpace: true })
+  assert.equal(r.content, '　　红字粗体普通斜体\n\n　　第二段下划线')
+  assert.equal(htmlToPlain(r.contentHtml), r.content)
+  assert.ok(r.contentHtml.includes('font-weight:bold'))
+  assert.ok(r.contentHtml.includes('color:#ff0000'))
+  assert.ok(r.contentHtml.includes("font-style:italic"))
+  assert.ok(r.contentHtml.includes('斜体</span>'))
+  assert.ok(r.contentHtml.includes('text-decoration:underline'))
+  assert.ok(r.contentHtml.includes('下划线</span>'))
+  // 段前缩进不属于富文本 run
+  assert.ok(r.contentHtml.startsWith('　　<span'))
+  // 不保留空行时段落紧邻
+  const r2 = applyLayoutRich(html, { indentChars: 2, blankBetweenParagraphs: false, trimTrailingSpace: true })
+  assert.equal(r2.content, '　　红字粗体普通斜体\n　　第二段下划线')
 })

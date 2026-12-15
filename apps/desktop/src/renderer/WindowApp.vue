@@ -20,6 +20,7 @@
       />
       <CharacterWorkspace v-else-if="kind === 'characters'" />
       <InspirationWindow v-else-if="kind === 'notes'" />
+      <StoryNodesWindow v-else-if="kind === 'storynodes'" />
       <div v-else class="names-window">
         <NameGenerator wide />
       </div>
@@ -35,6 +36,7 @@ import OutlineEditor from './components/OutlineEditor.vue'
 import CharacterWorkspace from './components/CharacterWorkspace.vue'
 import NameGenerator from './components/NameGenerator.vue'
 import InspirationWindow from './components/InspirationWindow.vue'
+import StoryNodesWindow from './components/StoryNodesWindow.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const params = new URLSearchParams(window.location.search)
@@ -58,6 +60,8 @@ const title = computed(() => {
       return '取名器'
     case 'notes':
       return '灵感随笔'
+    case 'storynodes':
+      return '小说节点'
     default:
       return '独立窗口'
   }
@@ -74,6 +78,8 @@ function fmtTime(ts: number) {
   return new Date(ts).toLocaleTimeString('zh-CN', { hour12: false })
 }
 function closeWindow() {
+  // 先同步落盘当前窗口的最新修改（如节点删除/计时），再关窗口
+  store.flushPersistSync()
   window.close()
 }
 
@@ -92,7 +98,7 @@ onMounted(async () => {
   document.title = `墨铸 · ${title.value}`
   await store.hydrate()
   ready.value = true
-  offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw))
+  offProject = window.inkforge?.onProjectUpdated((raw) => store.applySerialized(raw, { remote: true }))
   window.addEventListener('blur', flush)
   window.addEventListener('beforeunload', flushSync)
   document.addEventListener('visibilitychange', onVisibility)

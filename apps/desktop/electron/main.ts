@@ -105,7 +105,7 @@ function createWindow(): BrowserWindow {
         type: 'warning',
         title: '墨铸 · 提示',
         message: '还有工作台窗口未关闭',
-        detail: '请先关闭大纲 / 思维导图 / 人物 / 取名器 / 灵感随笔等独立窗口，再关闭主窗口。',
+        detail: '请先关闭大纲 / 思维导图 / 人物 / 取名器 / 灵感随笔 / 小说节点等独立窗口，再关闭主窗口。',
         buttons: ['知道了'],
         noLink: true,
       })
@@ -136,6 +136,7 @@ const WINDOW_SPECS: Record<string, ChildWindowSpec> = {
   characters: { title: '墨铸 · 人物与关系图', width: 1360, height: 880, minWidth: 1020, minHeight: 680 },
   names: { title: '墨铸 · 取名器', width: 1120, height: 840, minWidth: 860, minHeight: 620 },
   notes: { title: '墨铸 · 灵感随笔', width: 1080, height: 800, minWidth: 820, minHeight: 560 },
+  storynodes: { title: '墨铸 · 小说节点', width: 1240, height: 840, minWidth: 940, minHeight: 600 },
 }
 
 function openChildWindow(kind: string, theme: string): { ok: boolean; focused?: boolean } {
@@ -362,6 +363,18 @@ ipcMain.handle('project:drafts-path', () => ({ dir: draftsDir(), file: draftFile
 // ------------------------------------------------------------------ 独立窗口
 
 ipcMain.handle('window:open', (_e, kind: string, theme: string) => openChildWindow(kind, theme))
+
+/** 独立窗口（小说节点）把选中的细纲插入主窗口正文光标处。 */
+ipcMain.on('editor:insert-text', (_e, text: unknown) => {
+  const str = typeof text === 'string' ? text.slice(0, 200_000) : ''
+  if (!str) return
+  const w = mainWindow
+  if (!w || w.isDestroyed()) return
+  if (w.isMinimized()) w.restore()
+  w.show()
+  w.focus()
+  w.webContents.send('editor:insert-text', str)
+})
 
 /** 渲染进程确认退出的时机（云端同步确认/直接退出之后）由这里放行主窗口关闭。 */
 ipcMain.handle('app:quit-now', () => {

@@ -209,3 +209,76 @@ export function htmlToPlain(html: string): string {
     .map((line) => line.runs.map((r) => r.text).join(''))
     .join('\n')
 }
+
+/** 是否含行内富文本格式（粗体/斜体/下划线/颜色/字体）；仅 <div>/<br> 换行的 HTML 不算。 */
+export function hasInlineFormat(html: string): boolean {
+  return /<(b|strong|i|em|u|font)\b/i.test(html) || /<span\b[^>]*\bstyle\s*=/i.test(html)
+}
+
+function runToHtml(run: RichRun): string {
+  const text = escapeHtml(run.text)
+  if (!run.bold && !run.italic && !run.underline && !run.color && !run.font) return text
+  const styles: string[] = []
+  if (run.bold) styles.push('font-weight:bold')
+  if (run.italic) styles.push('font-style:italic')
+  if (run.underline) styles.push('text-decoration:underline')
+  if (run.color) styles.push(`color:${run.color}`)
+  if (run.font) styles.push(`font-family:'${run.font.replace(/['"]/g, '')}'`)
+  return `<span style="${styles.join(';')}">${text}</span>`
+}
+
+export interface RichLayoutOptions {
+  indentChars: number
+  blankBetweenParagraphs: boolean
+  trimTrailingSpace: boolean
+}
+
+/**
+ * 保留行内富文本格式的一键排版：按行重排首行缩进与段间空行，加粗/斜体/下划线/颜色/字体随文字保留。
+ * 返回的 content（纯文本）与 contentHtml（<br> 分行）互相对应。
+ */
+export function applyLayoutRich(html: string, opt: RichLayoutOptions): { content: string; contentHtml: string } {
+  const indent = '　'.repeat(Math.max(0, opt.indentChars))
+  const parsed = parseRichLines(html)
+  const paragraphs: RichRun[][] = []
+  for (const line of parsed) {
+    const runs = line.runs.map((r) => ({ ...r })).filter((r) => r.text !== '')
+    if (!runs.length) continue
+    if (opt.trimTrailingSpace) {
+      for (let i = runs.length - 1; i >= 0; i--) {
+        const t = runs[i].text.replace(/[\s　]+$/, '')
+        if (t === '') runs.splice(i, 1)
+        else {
+          runs[i].text = t
+          break
+        }
+      }
+    }
+    while (runs.length) {
+      const t = runs[0].text.replace(/^[　 ]+/, '')
+      if (t === '') runs.shift()
+      else {
+        runs[0].text = t
+        break
+      }
+    }
+    if (!runs.length) continue
+    const plain = runs.map((r) => r.text).join('')
+    if (plain.trim() === '') continue
+    paragraphs.push(runs)
+  }
+  const contentLines: string[] = []
+  const htmlLines: string[] = []
+  paragraphs.forEach((runs, i) => {
+    if (i > 0 && opt.blankBetweenParagraphs) {
+      contentLines.push('')
+      htmlLines.push('')
+    }
+    contentLines.push(indent + runs.map((r) => r.text).join(''))
+    htmlLines.push(escapeHtml(indent) + runs.map(runToHtml).join(''))
+  })
+  return {
+    content: contentLines.join('\n'),
+    contentHtml: htmlLines.join('<br>'),
+  }
+}

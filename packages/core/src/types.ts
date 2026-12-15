@@ -154,6 +154,58 @@ export interface OutlineNode {
   children: OutlineNode[]
 }
 
+/** 小说节点：重要内容清单的一项（例如「退婚」「觉醒金手指」）。 */
+export interface StoryNodeKeyPoint {
+  id: ID
+  text: string
+  /** 本地关键词检测用词（可空，空时从 text 自动切分） */
+  keywords?: string[]
+  done: boolean
+  doneAt?: number
+}
+
+export type StoryNodeLinkKind = 'foreshadow' | 'prop' | 'character' | 'faction' | 'other'
+
+/** 小说节点关联的伏笔 / 道具 / 人物 / 势力等。 */
+export interface StoryNodeLink {
+  id: ID
+  kind: StoryNodeLinkKind
+  name: string
+  note?: string
+  /** 伏笔是否已回收（其它类型忽略） */
+  resolved?: boolean
+}
+
+/**
+ * 小说节点（工作台「细纲 + 完成度」）：独立数据表，按书隔离，与大纲互不绑定。
+ * 完成度由重要内容清单派生（全部勾选即完成，可手动取消）；无清单时用手动完成。
+ */
+export interface StoryNode {
+  id: ID
+  bookId: ID
+  /** 归属卷；留空表示「未分卷」 */
+  volumeId?: ID
+  title: string
+  /** 细纲正文：起因 / 冲突 / 转折 / 伏笔等 */
+  summary: string
+  /** 重要内容清单：全部写进正文即视为节点完成 */
+  keyPoints: StoryNodeKeyPoint[]
+  /** 无重要内容时的手动完成标记 */
+  manualDone?: boolean
+  /** 预计完成日期 YYYY-MM-DD */
+  dueDate?: string
+  /** 关联章节（可选，用于关键词检测与字数统计） */
+  chapterId?: ID
+  plannedWords?: number
+  /** 累计写作时长（毫秒） */
+  writingMs?: number
+  links: StoryNodeLink[]
+  tags?: string[]
+  order: number
+  createdAt: number
+  updatedAt: number
+}
+
 export interface WritingSession {
   id: ID
   bookId: ID
@@ -207,4 +259,6 @@ export interface ProjectData {
   pomodoro?: PomodoroSettings
   feeSettings?: FeeSettings
   lastCloudSyncAt?: number
+  /** 小说节点（工作台「细纲 + 完成度」），按书隔离。 */
+  storyNodes?: StoryNode[]
 }

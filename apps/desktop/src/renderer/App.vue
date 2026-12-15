@@ -25,9 +25,6 @@
           <option value="eye">护眼</option>
           <option value="paper">羊皮纸</option>
         </select>
-        <button class="btn sm" title="云端同步" @click="openSync">云同步</button>
-        <button class="btn sm" title="把当前章节导出为 Word" @click="doExportChapter">导出本章</button>
-        <button class="btn primary sm" title="把整本书导出为 Word" @click="doExportBook">导出整书</button>
       </div>
 
       <div class="tabbar">
@@ -114,22 +111,7 @@
             </label>
             <button class="btn sm" @click="openPresetSettings">排版设置</button>
             <button class="btn sm" @click="findReplaceOpen = true">查找替换</button>
-            <button class="btn sm" @click="lockOpen = true">强制锁定</button>
-            <span class="toolbar-sep"></span>
-            <button class="btn sm" @click="openWindow('notes')">灵感随笔</button>
-            <button class="btn sm" @click="sensitiveOpen = true">敏感词</button>
-            <button class="btn sm" @click="historyOpen = true">时光机</button>
-            <button class="btn sm" :class="{ active: pomoOpen }" @click="pomoOpen = !pomoOpen">番茄钟</button>
-            <button class="btn sm" @click="feeOpen = true">稿费预测</button>
-            <span class="toolbar-sep"></span>
-            <div class="win-launch">
-              <span class="hint">打开</span>
-              <button class="btn sm" @click="openWindow('outline')">大纲</button>
-              <button class="btn sm" @click="openWindow('mindmap')">导图</button>
-              <button class="btn sm" @click="openWindow('characters')">人物</button>
-              <button class="btn sm" @click="openWindow('names')">取名</button>
-              <button class="btn sm" :class="{ active: rightOpen }" @click="rightOpen = !rightOpen">工作台</button>
-            </div>
+            <span class="hint fmt-tip">排版、格式与查找在顶部；其它功能在右侧竖排工具栏</span>
           </div>
 
           <div class="editor-wrap">
@@ -269,6 +251,21 @@
                     </div>
                   </div>
 
+                  <div class="preview-card" @click="openWindow('storynodes')">
+                    <div class="preview-head"><b>小说节点</b><span class="hint">编辑窗口 ↗</span></div>
+                    <template v-if="storyPreview.total">
+                      <div class="progress" style="margin-bottom: 5px"><i :style="{ width: storyPreview.pct + '%' }"></i></div>
+                      <div class="hint">
+                        已完成 {{ storyPreview.done }} / {{ storyPreview.total }} 个节点（{{ storyPreview.pct }}%）
+                        · 进行中 {{ storyPreview.doing }} · 未开始 {{ storyPreview.todo }}
+                      </div>
+                      <div v-if="storyPreview.kpTotal" class="hint" style="margin-top: 3px">
+                        重要内容 {{ storyPreview.kpDone }} / {{ storyPreview.kpTotal }}
+                      </div>
+                    </template>
+                    <div v-else class="hint">列出每个剧情节点的重要内容和细纲，全部写到即完成。</div>
+                  </div>
+
                   <div class="preview-card" @click="openWindow('notes')">
                     <div class="preview-head"><b>灵感随笔</b><span class="hint">编辑窗口 ↗</span></div>
                     <div v-if="store.bookInspirations.length" class="col" style="gap: 4px">
@@ -282,6 +279,70 @@
                 </div>
               </div>
             </aside>
+
+            <!-- 右侧竖排工具栏：所有非文本编辑功能集中在这里 -->
+            <nav class="right-tools" aria-label="右侧工具栏">
+              <div class="rt-group">
+                <span class="rt-group-label">工作台</span>
+                <button class="rt-btn" title="大纲编辑（独立窗口）" @click="openWindow('outline')">
+                  <span class="rt-ico">▤</span><span class="rt-txt">大纲</span>
+                </button>
+                <button class="rt-btn" title="思维导图（独立窗口）" @click="openWindow('mindmap')">
+                  <span class="rt-ico">⌘</span><span class="rt-txt">导图</span>
+                </button>
+                <button class="rt-btn" title="人物与关系图（独立窗口）" @click="openWindow('characters')">
+                  <span class="rt-ico">◉</span><span class="rt-txt">人物</span>
+                </button>
+                <button class="rt-btn" title="取名器（独立窗口）" @click="openWindow('names')">
+                  <span class="rt-ico">✦</span><span class="rt-txt">取名</span>
+                </button>
+                <button class="rt-btn" title="小说节点 · 细纲与完成度（独立窗口）" @click="openWindow('storynodes')">
+                  <span class="rt-ico">▦</span><span class="rt-txt">节点</span>
+                </button>
+              </div>
+              <div class="rt-group">
+                <span class="rt-group-label">辅助</span>
+                <button class="rt-btn" title="灵感随笔（独立窗口）" @click="openWindow('notes')">
+                  <span class="rt-ico">✎</span><span class="rt-txt">灵感</span>
+                </button>
+                <button class="rt-btn" title="敏感词检测" @click="sensitiveOpen = true">
+                  <span class="rt-ico">⚠</span><span class="rt-txt">敏感词</span>
+                </button>
+                <button class="rt-btn" title="时光机 · 历史版本" @click="historyOpen = true">
+                  <span class="rt-ico">↺</span><span class="rt-txt">时光机</span>
+                </button>
+                <button class="rt-btn" :class="{ active: pomoOpen }" title="番茄钟" @click="pomoOpen = !pomoOpen">
+                  <span class="rt-ico">◷</span><span class="rt-txt">番茄钟</span>
+                </button>
+                <button class="rt-btn" title="稿费预测" @click="feeOpen = true">
+                  <span class="rt-ico">¥</span><span class="rt-txt">稿费</span>
+                </button>
+                <button class="rt-btn" title="强制锁定（字数/时长）" @click="lockOpen = true">
+                  <span class="rt-ico">锁</span><span class="rt-txt">锁定</span>
+                </button>
+              </div>
+              <div class="rt-group">
+                <span class="rt-group-label">输出</span>
+                <button class="rt-btn" title="云端同步" @click="openSync">
+                  <span class="rt-ico">☁</span><span class="rt-txt">同步</span>
+                </button>
+                <button class="rt-btn" title="把当前章节导出为 Word" @click="doExportChapter">
+                  <span class="rt-ico">↓</span><span class="rt-txt">本章</span>
+                </button>
+                <button class="rt-btn" title="把整本书导出为 Word" @click="doExportBook">
+                  <span class="rt-ico">⇩</span><span class="rt-txt">整书</span>
+                </button>
+              </div>
+              <div class="spacer"></div>
+              <button
+                class="rt-btn rt-preview"
+                :class="{ active: rightOpen }"
+                title="展开 / 收起工作台预览"
+                @click="rightOpen = !rightOpen"
+              >
+                <span class="rt-ico">◫</span><span class="rt-txt">预览</span>
+              </button>
+            </nav>
           </div>
 
           <div class="statusbar">
@@ -467,6 +528,10 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type CSSProperties } from 'vue'
 import {
   countChineseWords,
+  hasInlineFormat,
+  htmlToPlain,
+  nodeProgress,
+  nodeStatus,
   StatsTracker,
   buildTree,
   layoutMindmap,
@@ -685,7 +750,7 @@ function formatCurrent() {
   tracker = new StatsTracker(store.currentChapter?.content || '')
   refreshLive()
   richRef.value?.reload()
-  toast('已按当前预设一键排版，排版前内容已存入时光机')
+  toast('已按当前预设一键排版（保留加粗/斜体/下划线/颜色/字体），排版前内容已存入时光机')
 }
 function openPresetSettings() {
   const p = currentPreset.value ?? store.presets[0]
@@ -716,8 +781,30 @@ function savePreset() {
 function doReplaceAll() {
   const c = store.currentChapter
   if (!c || !findText.value) return
-  const count = matchCount.value
-  store.updateContent(c.content.split(findText.value).join(replaceText.value))
+  let count = 0
+  if (c.contentHtml && hasInlineFormat(c.contentHtml)) {
+    // 富文本章节：在文本节点内逐段替换，尽量保留加粗/颜色等格式
+    const tmp = document.createElement('div')
+    tmp.innerHTML = c.contentHtml
+    const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT)
+    const textNodes: Text[] = []
+    while (walker.nextNode()) textNodes.push(walker.currentNode as Text)
+    for (const node of textNodes) {
+      const v = node.nodeValue || ''
+      const n = v.split(findText.value).length - 1
+      if (n > 0) {
+        count += n
+        node.nodeValue = v.split(findText.value).join(replaceText.value)
+      }
+    }
+    if (count > 0) {
+      const plain = htmlToPlain(tmp.innerHTML)
+      store.updateContent(plain, hasInlineFormat(tmp.innerHTML) ? tmp.innerHTML : '')
+    }
+  } else {
+    count = c.content.split(findText.value).length - 1
+    if (count > 0) store.updateContent(c.content.split(findText.value).join(replaceText.value))
+  }
   findReplaceOpen.value = false
   void nextTick(() => richRef.value?.reload())
   toast(`已替换 ${count} 处`)
@@ -802,8 +889,35 @@ const sortedPreviewCharacters = computed(() => sortCharactersByImportance(store.
 function charPos(id: string) {
   return charPreview.value.nodes.find((n) => n.id === id) ?? { x: 0, y: 0 }
 }
+const storyPreview = computed(() => {
+  const nodes = store.bookStoryNodes
+  let done = 0
+  let doing = 0
+  let todo = 0
+  let kpDone = 0
+  let kpTotal = 0
+  for (const n of nodes) {
+    const s = nodeStatus(n)
+    if (s === 'done') done++
+    else if (s === 'doing') doing++
+    else todo++
+    const p = nodeProgress(n)
+    kpDone += p.done
+    kpTotal += p.total
+  }
+  const total = nodes.length
+  return {
+    total,
+    done,
+    doing,
+    todo,
+    kpDone,
+    kpTotal,
+    pct: total ? Math.round((done / total) * 100) : 0,
+  }
+})
 
-async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names' | 'notes') {
+async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names' | 'notes' | 'storynodes') {
   await store.flushPersist()
   await window.inkforge?.openWindow(kind, theme.value)
 }
@@ -907,8 +1021,22 @@ watch(
 
 let offProject: (() => void) | undefined
 let offClose: (() => void) | undefined
+let offInsert: (() => void) | undefined
 let clockTimer: ReturnType<typeof setInterval> | undefined
 let tick: ReturnType<typeof setInterval> | undefined
+
+/** 收到独立窗口（小说节点）发来的细纲文本：切到编辑页并插入正文光标处。 */
+async function handleExternalInsert(text: string) {
+  if (!text) return
+  if (view.value !== 'editor') {
+    view.value = 'editor'
+    await nextTick()
+    await new Promise((r) => setTimeout(r, 80))
+  }
+  await nextTick()
+  richRef.value?.insertExternalText(text)
+  toast('已把细纲插入正文当前光标处')
+}
 
 onMounted(async () => {
   await store.hydrate()
@@ -918,11 +1046,14 @@ onMounted(async () => {
   const p0 = store.presets.find((x) => x.id === presetId.value)
   if (p0 && typeof p0.blankBetweenParagraphs === 'boolean') blankBetween.value = p0.blankBetweenParagraphs
   offProject = window.inkforge?.onProjectUpdated((raw) => {
-    store.applySerialized(raw)
+    store.applySerialized(raw, { remote: true })
     richRef.value?.syncIfStale()
   })
   offClose = window.inkforge?.onCloseRequested(() => {
     void onCloseRequested()
+  })
+  offInsert = window.inkforge?.onInsertText?.((text) => {
+    void handleExternalInsert(text)
   })
   clockTimer = setInterval(() => {
     clock.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
@@ -937,6 +1068,7 @@ onMounted(async () => {
 onUnmounted(() => {
   offProject?.()
   offClose?.()
+  offInsert?.()
   if (clockTimer) clearInterval(clockTimer)
   if (tick) clearInterval(tick)
   if (toastMsgTimer) clearTimeout(toastMsgTimer)

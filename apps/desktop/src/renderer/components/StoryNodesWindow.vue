@@ -1,0 +1,736 @@
+<template>
+  <div class="sn-window">
+    <aside class="sn-side">
+      <div class="row" style="margin-bottom: 8px">
+        <span class="sec-title" style="margin: 0">小说节点（{{ nodes.length }}）</span>
+        <div class="spacer" style="flex: 1"></div>
+        <button class="btn primary sm" title="新建节点（Ctrl+Enter）" @click="createNode">+ 新节点</button>
+      </div>
+
+      <div class="sn-overview">
+        <div class="row">
+          <span class="hint">全书节点进度</span>
+          <div class="spacer" style="flex: 1"></div>
+          <b class="sn-pct">{{ stats.pct }}%</b>
+        </div>
+        <div class="progress" style="margin: 5px 0"><i :style="{ width: stats.pct + '%' }"></i></div>
+        <div class="hint">
+          已完成 {{ stats.done }} · 进行中 {{ stats.doing }} · 未开始 {{ stats.todo }}
+          <template v-if="stats.kpTotal"> · 重要内容 {{ stats.kpDone }}/{{ stats.kpTotal }}</template>
+        </div>
+      </div>
+
+      <div class="sn-filters">
+        <button
+          v-for="f in filters"
+          :key="f.id"
+          class="btn sm"
+          :class="{ active: filter === f.id }"
+          @click="filter = f.id"
+        >{{ f.label }}</button>
+      </div>
+
+      <div class="sn-list">
+        <template v-for="g in groups" :key="g.key">
+          <div class="sn-group">{{ g.title }} <span class="hint">· {{ g.nodes.length }}</span></div>
+          <div
+            v-for="n in g.nodes"
+            :key="n.id"
+            class="sn-card"
+            :class="{ active: n.id === selectedId, done: progressOf(n).completed }"
+            @click="selectedId = n.id"
+          >
+            <div class="row">
+              <span class="sn-dot" :class="statusOf(n)"></span>
+              <b class="sn-card-title">{{ n.title || '未命名节点' }}</b>
+              <div class="spacer" style="flex: 1"></div>
+              <span class="sn-badge">{{ cardBadge(n) }}</span>
+            </div>
+            <div class="sn-excerpt">{{ excerpt(n.summary) || '（尚无细纲）' }}</div>
+            <div class="sn-card-progress"><i :style="{ width: progressOf(n).pct + '%' }"></i></div>
+            <div class="row wrap sn-meta">
+              <span class="hint">{{ statusLabel(statusOf(n)) }}</span>
+              <span v-if="n.dueDate" class="hint">预计 {{ n.dueDate }}</span>
+              <span v-if="n.writingMs" class="hint">已写 {{ fmtMs(n.writingMs) }}</span>
+            </div>
+          </div>
+        </template>
+        <div v-if="!nodes.length" class="hint" style="padding: 10px; line-height: 1.8">
+          还没有小说节点。点击「+ 新节点」创建细纲，并列出这段剧情需要写到的几个重要内容（如「退婚」「觉醒金手指」）——
+          这些内容写进正文并勾选后，节点即视为完成，可随时手动取消。
+        </div>
+        <div v-else-if="!groups.length" class="hint" style="padding: 10px">当前筛选下没有节点。</div>
+      </div>
+    </aside>
+
+    <section class="sn-main">
+      <template v-if="current">
+        <div v-if="notice" class="sn-notice">{{ notice }}</div>
+
+        <div class="row sn-head-row">
+          <input
+            class="sn-title-input"
+            placeholder="节点标题（如：退婚与觉醒）"
+            :value="current.title"
+            @change="onTitle"
+          />
+          <button class="btn sm danger" @click="confirmRemove">删除节点</button>
+        </div>
+
+        <div class="sn-form-grid">
+          <div class="field">
+            <label>分卷归属</label>
+            <select :value="current.volumeId || ''" @change="onVolume">
+              <option value="">未分卷</option>
+              <option v-for="v in volumes" :key="v.id" :value="v.id">{{ v.title }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>预计完成日期</label>
+            <input type="date" :value="current.dueDate || ''" @change="onDueDate" />
+          </div>
+          <div class="field">
+            <label>关联章节（用于关键词检测）</label>
+            <select :value="current.chapterId || ''" @change="onChapter">
+              <option value="">不关联</option>
+              <option v-for="c in chapterOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>标签（逗号分隔）</label>
+            <input
+              :value="(current.tags || []).join('，')"
+              placeholder="高潮，感情线，转折"
+              @change="onTags"
+            />
+          </div>
+        </div>
+
+        <!-- 完成度 + 重要内容清单 -->
+        <div class="sn-section">
+          <div class="row">
+            <b>完成度</b>
+            <span class="hint">
+              <template v-if="curProgress.total">
+                已写完 {{ curProgress.done }} / {{ curProgress.total }} 个重要内容（{{ curProgress.pct }}%）
+              </template>
+              <template v-else>
+                {{ curProgress.completed ? '已手动标记完成' : '未设重要内容，可手动标记完成' }}
+              </template>
+            </span>
+            <div class="spacer" style="flex: 1"></div>
+            <button
+              class="btn sm"
+              :class="{ primary: !curProgress.completed }"
+              @click="toggleCompleted"
+            >{{ curProgress.completed ? '取消完成' : '标记完成' }}</button>
+          </div>
+          <div class="progress" style="margin: 6px 0 10px">
+            <i :style="{ width: curProgress.pct + '%' }"></i>
+          </div>
+
+          <div class="sn-kp-list">
+            <div
+              v-for="(kp, idx) in current.keyPoints"
+              :key="kp.id"
+              class="sn-kp-row"
+              :class="{ done: kp.done }"
+            >
+              <label class="sn-kp-check" :title="kp.done ? '已写进正文' : '尚未写进正文'">
+                <input type="checkbox" :checked="kp.done" @change="onToggleKp(kp, $event)" />
+                <span>{{ idx + 1 }}</span>
+              </label>
+              <div class="sn-kp-fields">
+                <input
+                  class="mini-input sn-kp-text"
+                  :value="kp.text"
+                  placeholder="重要内容，如：退婚"
+                  @change="onKpText(kp, $event)"
+                />
+                <input
+                  class="mini-input sn-kp-kw"
+                  :value="(kp.keywords || []).join('，')"
+                  placeholder="检测关键词（逗号分隔，留空自动从内容切分）"
+                  @change="onKpKeywords(kp, $event)"
+                />
+              </div>
+              <button class="btn sm" title="删除这项重要内容" @click="confirmRemoveKp(kp)">×</button>
+            </div>
+            <div v-if="!current.keyPoints.length" class="hint" style="margin-bottom: 6px">
+              还没有重要内容。把这段剧情必须写到的事列出来（例如：退婚、觉醒金手指、离开家族出门历练）。
+            </div>
+          </div>
+
+          <div class="row sn-kp-add">
+            <input
+              v-model="newKpText"
+              class="mini-input"
+              style="flex: 1"
+              placeholder="添加重要内容，如：退婚（回车添加）"
+              @keydown.enter.prevent="addKp"
+            />
+            <button class="btn sm primary" @click="addKp">+ 添加</button>
+          </div>
+
+          <div class="sn-detect">
+            <div class="row wrap">
+              <button class="btn sm" :disabled="!current.chapterId || !current.keyPoints.length" @click="runDetect">
+                本地关键词检测（免费，辅助）
+              </button>
+              <span class="hint">只做关键词匹配并给出建议，不会自动置完成；换说法/代称可能漏检，可由你手动勾选或取消。</span>
+            </div>
+            <div v-if="detectResults.length" class="sn-detect-result">
+              <div v-for="r in detectResults" :key="r.id" class="sn-detect-row">
+                <span class="sn-detect-tag" :class="r.matched ? 'hit' : 'miss'">{{ r.matched ? '命中' : '未命中' }}</span>
+                <span>{{ kpText(r.id) }}</span>
+                <span v-if="r.matched" class="hint">命中关键词：{{ r.hits.join('、') }}</span>
+                <span v-else class="hint">关键词：{{ r.keywords.join('、') || '（无可用关键词）' }}</span>
+              </div>
+              <div class="row" style="margin-top: 6px">
+                <button class="btn sm primary" :disabled="!matchedCount" @click="adoptDetect">
+                  采纳命中项（勾选 {{ matchedCount }} 项）
+                </button>
+                <button class="btn sm" @click="detect = null">关闭检测结果</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 细纲 -->
+        <div class="sn-section">
+          <div class="row">
+            <b>细纲</b>
+            <span class="hint">写到哪、谁做了什么、冲突与转折</span>
+            <div class="spacer" style="flex: 1"></div>
+            <button class="btn sm" title="把在细纲中选中的文字发送到主窗口正文光标处" @click="insertSelected">
+              选中部分插入正文
+            </button>
+            <button class="btn sm" title="把整段细纲发送到主窗口正文光标处" @click="insertAll">整段插入正文</button>
+          </div>
+          <textarea
+            ref="summaryEl"
+            class="sn-summary"
+            placeholder="写清这段剧情的起因、经过、冲突、转折、伏笔……写细了也没关系，可以选中其中一部分插入正文，再补环境描写。"
+            :value="current.summary"
+            @input="onSummary"
+          ></textarea>
+          <div class="hint" style="margin-top: 4px">
+            细纲 {{ summaryWords }} 字 · 插入由你手动操作：在主窗口编辑页打开本书后，选择文字/整段发送到正文当前光标处
+          </div>
+        </div>
+
+        <!-- 关联伏笔 / 道具 / 人物 / 势力 -->
+        <div class="sn-section">
+          <div class="row">
+            <b>关联伏笔 / 道具 / 人物 / 势力</b>
+            <span class="hint">{{ current.links.length }} 项</span>
+          </div>
+          <div class="sn-link-list">
+            <div v-for="l in current.links" :key="l.id" class="sn-link-row">
+              <select class="mini-select" :value="l.kind" @change="onLinkField(l, 'kind', $event)">
+                <option v-for="k in LINK_KINDS" :key="k.id" :value="k.id">{{ k.label }}</option>
+              </select>
+              <input
+                class="mini-input"
+                style="width: 116px"
+                :value="l.name"
+                placeholder="名称"
+                @change="onLinkField(l, 'name', $event)"
+              />
+              <input
+                class="mini-input"
+                style="flex: 1; min-width: 100px"
+                :value="l.note || ''"
+                placeholder="备注（可选）"
+                @change="onLinkField(l, 'note', $event)"
+              />
+              <label v-if="l.kind === 'foreshadow'" class="row hint" style="gap: 3px; white-space: nowrap">
+                <input type="checkbox" :checked="!!l.resolved" @change="toggleLinkResolved(l, $event)" /> 已回收
+              </label>
+              <button class="btn sm" title="移除关联" @click="removeLink(l)">×</button>
+            </div>
+            <div v-if="!current.links.length" class="hint" style="margin-bottom: 4px">还没有关联项。</div>
+          </div>
+          <div class="row sn-link-add">
+            <select v-model="newLink.kind" class="mini-select">
+              <option v-for="k in LINK_KINDS" :key="k.id" :value="k.id">{{ k.label }}</option>
+            </select>
+            <input v-model="newLink.name" class="mini-input" style="width: 136px" placeholder="名称" @keydown.enter.prevent="addLink" />
+            <input v-model="newLink.note" class="mini-input" style="flex: 1; min-width: 100px" placeholder="备注（可选）" @keydown.enter.prevent="addLink" />
+            <button class="btn sm primary" @click="addLink">+ 关联</button>
+          </div>
+        </div>
+
+        <!-- 写作时长 -->
+        <div class="sn-section">
+          <div class="row">
+            <b>写作时长统计</b>
+            <span class="hint">累计 {{ fmtMs(nodeWritingMs(current)) }}</span>
+            <div class="spacer" style="flex: 1"></div>
+            <button class="btn sm" :class="{ active: runningFor(current.id), primary: !runningFor(current.id) }" @click="toggleTimer">
+              {{ runningFor(current.id) ? '暂停计时' : '开始计时写作' }}
+            </button>
+          </div>
+          <div class="hint" style="margin-top: 4px">
+            针对这个节点开始计时，计时期间每 30 秒自动累计到该节点；切换节点或关闭窗口会自动结算。
+          </div>
+        </div>
+      </template>
+      <div v-else class="hint" style="padding: 24px">
+        左侧选择一个节点查看/编辑，或点击「+ 新节点」开始拆分细纲。
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import {
+  STORY_NODE_LINK_KINDS,
+  countChineseWords,
+  detectKeyPointMatches,
+  nodeProgress,
+  nodeStatus,
+  type KeyPointMatch,
+  type StoryNode,
+  type StoryNodeKeyPoint,
+  type StoryNodeLink,
+  type StoryNodeLinkKind,
+} from '@inkforge/core'
+import { useStore } from '../store'
+
+const store = useStore()
+const LINK_KINDS = STORY_NODE_LINK_KINDS
+const filters: Array<{ id: 'all' | 'todo' | 'doing' | 'done'; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'todo', label: '未开始' },
+  { id: 'doing', label: '进行中' },
+  { id: 'done', label: '已完成' },
+]
+
+const selectedId = ref('')
+const filter = ref<'all' | 'todo' | 'doing' | 'done'>('all')
+const newKpText = ref('')
+const newLink = reactive<{ kind: StoryNodeLinkKind; name: string; note: string }>({
+  kind: 'foreshadow',
+  name: '',
+  note: '',
+})
+const detect = ref<{ nodeId: string; results: KeyPointMatch[] } | null>(null)
+const notice = ref('')
+let noticeTimer: ReturnType<typeof setTimeout> | undefined
+const summaryEl = ref<HTMLTextAreaElement | null>(null)
+
+// ---- 写作计时 ----
+const timer = reactive({ nodeId: '', startedAt: 0 })
+const nowTick = ref(Date.now())
+let tickInt: ReturnType<typeof setInterval> | undefined
+
+const nodes = computed(() => store.bookStoryNodes)
+const current = computed(() => nodes.value.find((n) => n.id === selectedId.value) ?? null)
+const volumes = computed(() => store.currentBook?.volumes ?? [])
+const chapterOptions = computed(() => {
+  const out: Array<{ id: string; label: string }> = []
+  for (const v of volumes.value) {
+    for (const c of v.chapters) out.push({ id: c.id, label: `${v.title} / ${c.title}` })
+  }
+  return out
+})
+
+function statusOf(n: StoryNode) {
+  return nodeStatus(n)
+}
+function progressOf(n: StoryNode) {
+  return nodeProgress(n)
+}
+function statusLabel(s: 'todo' | 'doing' | 'done') {
+  return s === 'done' ? '已完成' : s === 'doing' ? '进行中' : '未开始'
+}
+function cardBadge(n: StoryNode) {
+  const p = progressOf(n)
+  if (p.total) return `${p.done}/${p.total}`
+  return p.completed ? '完成' : '—'
+}
+function excerpt(text: string, len = 46) {
+  const t = (text || '').replace(/\s+/g, ' ').trim()
+  return t.length > len ? t.slice(0, len) + '…' : t
+}
+function fmtMs(ms: number) {
+  const totalMin = Math.floor((ms || 0) / 60000)
+  if (totalMin <= 0) return `${Math.floor((ms || 0) / 1000)} 秒`
+  const h = Math.floor(totalMin / 60)
+  const m = totalMin % 60
+  return h > 0 ? `${h} 小时 ${m} 分` : `${m} 分钟`
+}
+function say(msg: string) {
+  notice.value = msg
+  if (noticeTimer) clearTimeout(noticeTimer)
+  noticeTimer = setTimeout(() => (notice.value = ''), 6000)
+}
+
+function sortedList(list: StoryNode[]): StoryNode[] {
+  const order = new Map<string, number>()
+  volumes.value.forEach((v, i) => order.set(v.id, i))
+  return [...list].sort((a, b) => {
+    const av = a.volumeId && order.has(a.volumeId) ? order.get(a.volumeId)! : 999
+    const bv = b.volumeId && order.has(b.volumeId) ? order.get(b.volumeId)! : 999
+    return av - bv || a.order - b.order || a.createdAt - b.createdAt
+  })
+}
+
+const groups = computed(() => {
+  const list = nodes.value.filter((n) => filter.value === 'all' || statusOf(n) === filter.value)
+  const out: Array<{ key: string; title: string; nodes: StoryNode[] }> = []
+  for (const v of volumes.value) {
+    const arr = list
+      .filter((n) => n.volumeId === v.id)
+      .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+    if (arr.length) out.push({ key: v.id, title: v.title, nodes: arr })
+  }
+  const unassigned = list
+    .filter((n) => !n.volumeId || !volumes.value.some((v) => v.id === n.volumeId))
+    .sort((a, b) => a.order - b.order || a.createdAt - b.createdAt)
+  if (unassigned.length) out.push({ key: '__none', title: '未分卷', nodes: unassigned })
+  return out
+})
+
+const stats = computed(() => {
+  let done = 0
+  let doing = 0
+  let todo = 0
+  let kpDone = 0
+  let kpTotal = 0
+  for (const n of nodes.value) {
+    const s = statusOf(n)
+    if (s === 'done') done++
+    else if (s === 'doing') doing++
+    else todo++
+    const p = progressOf(n)
+    kpDone += p.done
+    kpTotal += p.total
+  }
+  const total = nodes.value.length
+  return {
+    total,
+    done,
+    doing,
+    todo,
+    kpDone,
+    kpTotal,
+    pct: total ? Math.round((done / total) * 100) : 0,
+  }
+})
+
+const curProgress = computed(() => (current.value ? progressOf(current.value) : { total: 0, done: 0, pct: 0, completed: false }))
+const summaryWords = computed(() => countChineseWords(current.value?.summary || ''))
+
+const detectResults = computed(() =>
+  detect.value && current.value && detect.value.nodeId === current.value.id ? detect.value.results : []
+)
+const matchedCount = computed(() => detectResults.value.filter((r) => r.matched).length)
+function kpText(id: string) {
+  return current.value?.keyPoints.find((k) => k.id === id)?.text || ''
+}
+
+// ---- 节点 CRUD ----
+function createNode() {
+  const n = store.addStoryNode()
+  if (!n) {
+    window.alert('请先打开一本书。')
+    return
+  }
+  filter.value = 'all'
+  selectedId.value = n.id
+  detect.value = null
+  say('已新建节点（默认归入当前章节所在卷，可改为未分卷或其它卷）')
+}
+
+function confirmRemove() {
+  const n = current.value
+  if (!n) return
+  if (!window.confirm(`确定删除小说节点「${n.title || '未命名节点'}」吗？\n细纲、重要内容清单与关联项都会删除，此操作不可撤销。`)) return
+  store.removeStoryNode(n.id)
+}
+
+function onTitle(e: Event) {
+  const n = current.value
+  if (!n) return
+  store.updateStoryNode(n.id, { title: (e.target as HTMLInputElement).value.trim() || '未命名节点' })
+}
+function onVolume(e: Event) {
+  const n = current.value
+  if (!n) return
+  const v = (e.target as HTMLSelectElement).value
+  store.updateStoryNode(n.id, { volumeId: v || undefined })
+}
+function onDueDate(e: Event) {
+  const n = current.value
+  if (!n) return
+  store.updateStoryNode(n.id, { dueDate: (e.target as HTMLInputElement).value || undefined })
+}
+function onChapter(e: Event) {
+  const n = current.value
+  if (!n) return
+  const v = (e.target as HTMLSelectElement).value
+  store.updateStoryNode(n.id, { chapterId: v || undefined })
+  detect.value = null
+}
+function onTags(e: Event) {
+  const n = current.value
+  if (!n) return
+  const raw = (e.target as HTMLInputElement).value
+  const tags = raw
+    .split(/[,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  store.updateStoryNode(n.id, { tags })
+}
+
+// ---- 重要内容清单 ----
+function addKp() {
+  const n = current.value
+  if (!n) return
+  const t = newKpText.value.trim()
+  if (!t) return
+  store.addKeyPoint(n.id, t)
+  newKpText.value = ''
+  detect.value = null
+}
+function confirmRemoveKp(kp: StoryNodeKeyPoint) {
+  const n = current.value
+  if (!n) return
+  if (!window.confirm(`删除重要内容「${kp.text}」？`)) return
+  store.removeKeyPoint(n.id, kp.id)
+  detect.value = null
+}
+function onToggleKp(kp: StoryNodeKeyPoint, e: Event) {
+  const n = current.value
+  if (!n) return
+  store.updateKeyPoint(n.id, kp.id, { done: (e.target as HTMLInputElement).checked })
+}
+function onKpText(kp: StoryNodeKeyPoint, e: Event) {
+  const n = current.value
+  if (!n) return
+  const v = (e.target as HTMLInputElement).value.trim()
+  if (!v) return
+  store.updateKeyPoint(n.id, kp.id, { text: v })
+  detect.value = null
+}
+function onKpKeywords(kp: StoryNodeKeyPoint, e: Event) {
+  const n = current.value
+  if (!n) return
+  const raw = (e.target as HTMLInputElement).value
+  const keywords = raw
+    .split(/[,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  store.updateKeyPoint(n.id, kp.id, { keywords })
+  detect.value = null
+}
+function toggleCompleted() {
+  const n = current.value
+  if (!n) return
+  const p = curProgress.value
+  store.setStoryNodeCompleted(n.id, !p.completed)
+  say(p.completed ? '已取消完成标记，节点回到进行中/未开始' : '节点已标记完成')
+}
+
+// ---- 本地关键词检测 ----
+function runDetect() {
+  const n = current.value
+  if (!n) return
+  const c = n.chapterId ? store.findChapter(n.chapterId) : null
+  if (!c) {
+    window.alert('请先在「关联章节」选择要检测的章节。')
+    return
+  }
+  if (!n.keyPoints.length) {
+    window.alert('请先添加重要内容。')
+    return
+  }
+  if (!(c.content || '').trim()) {
+    window.alert('关联章节还没有正文，无法检测。')
+    return
+  }
+  detect.value = { nodeId: n.id, results: detectKeyPointMatches(c.content, n.keyPoints) }
+}
+function adoptDetect() {
+  const n = current.value
+  if (!n) return
+  const ids = detectResults.value.filter((r) => r.matched).map((r) => r.id)
+  if (!ids.length) return
+  store.markKeyPointsDone(n.id, ids)
+  detect.value = null
+  say(`已勾选 ${ids.length} 项命中内容；未命中的可手动勾选，已勾选的也可随时手动取消。`)
+}
+
+// ---- 细纲与插入正文 ----
+function onSummary(e: Event) {
+  const n = current.value
+  if (!n) return
+  store.updateStoryNode(n.id, { summary: (e.target as HTMLTextAreaElement).value })
+}
+function insertSelected() {
+  const el = summaryEl.value
+  const n = current.value
+  if (!el || !n) return
+  const s = el.selectionStart ?? 0
+  const e = el.selectionEnd ?? 0
+  const text = s < e ? (n.summary || '').slice(s, e).trim() : ''
+  if (!text) {
+    window.alert('请先在细纲文本框中用鼠标选中要插入正文的文字。')
+    return
+  }
+  sendInsert(text)
+}
+function insertAll() {
+  const n = current.value
+  if (!n) return
+  const text = (n.summary || '').trim()
+  if (!text) {
+    window.alert('细纲还是空的，请先写细纲。')
+    return
+  }
+  sendInsert(text)
+}
+function sendInsert(text: string) {
+  if (!window.inkforge?.insertIntoMainEditor) {
+    window.alert('当前环境不支持发送到主窗口。')
+    return
+  }
+  window.inkforge.insertIntoMainEditor(text)
+  say(`已发送 ${text.length} 字到主窗口正文当前光标处；如主窗口不在编辑页，会先自动切到编辑页。`)
+}
+
+// ---- 关联伏笔/道具等 ----
+function addLink() {
+  const n = current.value
+  if (!n) return
+  if (!newLink.name.trim()) {
+    window.alert('请填写伏笔/道具/人物等的名称。')
+    return
+  }
+  store.addNodeLink(n.id, newLink.kind, newLink.name, newLink.note)
+  newLink.name = ''
+  newLink.note = ''
+}
+function onLinkField(l: StoryNodeLink, field: 'kind' | 'name' | 'note', e: Event) {
+  const n = current.value
+  if (!n) return
+  const v = (e.target as HTMLInputElement | HTMLSelectElement).value
+  if (field === 'kind') store.updateNodeLink(n.id, l.id, { kind: v as StoryNodeLinkKind })
+  else if (field === 'name') {
+    if (!v.trim()) return
+    store.updateNodeLink(n.id, l.id, { name: v.trim() })
+  } else store.updateNodeLink(n.id, l.id, { note: v })
+}
+function toggleLinkResolved(l: StoryNodeLink, e: Event) {
+  const n = current.value
+  if (!n) return
+  store.updateNodeLink(n.id, l.id, { resolved: (e.target as HTMLInputElement).checked })
+}
+function removeLink(l: StoryNodeLink) {
+  const n = current.value
+  if (!n) return
+  store.removeNodeLink(n.id, l.id)
+}
+
+// ---- 写作计时 ----
+function runningFor(id: string) {
+  return timer.nodeId === id && timer.startedAt > 0
+}
+function nodeWritingMs(n: StoryNode) {
+  return (n.writingMs || 0) + (runningFor(n.id) ? Math.max(0, nowTick.value - timer.startedAt) : 0)
+}
+function flushTimer() {
+  if (timer.nodeId && timer.startedAt) {
+    const ms = Date.now() - timer.startedAt
+    if (ms >= 1000) store.addNodeWritingMs(timer.nodeId, ms)
+  }
+  timer.nodeId = ''
+  timer.startedAt = 0
+}
+function toggleTimer() {
+  const n = current.value
+  if (!n) return
+  if (runningFor(n.id)) {
+    flushTimer()
+    say('已暂停计时并累计到当前节点')
+    return
+  }
+  flushTimer()
+  timer.nodeId = n.id
+  timer.startedAt = Date.now()
+  nowTick.value = Date.now()
+  say('开始为此节点计时写作')
+}
+
+// ---- 选择与列表同步 ----
+function syncSelection() {
+  const list = sortedList(nodes.value)
+  if (!list.some((n) => n.id === selectedId.value)) {
+    selectedId.value = list[0]?.id ?? ''
+  }
+}
+watch(selectedId, () => {
+  flushTimer()
+  detect.value = null
+})
+watch(
+  () => store.currentBookId,
+  () => {
+    selectedId.value = ''
+    syncSelection()
+  }
+)
+watch(
+  () => nodes.value.map((n) => n.id).join(','),
+  () => syncSelection()
+)
+
+function onKeyDown(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null
+  const tag = t?.tagName?.toLowerCase() || ''
+  const inField = tag === 'input' || tag === 'textarea' || tag === 'select' || !!t?.isContentEditable
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault()
+    createNode()
+    return
+  }
+  if (inField) return
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (current.value) {
+      e.preventDefault()
+      confirmRemove()
+    }
+  }
+}
+
+function beforeUnloadFlush() {
+  flushTimer()
+  // flushTimer 内的计时累计走防抖写入，这里立刻同步落盘一次，避免关闭窗口丢失最后一段时长/删除操作
+  store.flushPersistSync()
+}
+
+onMounted(() => {
+  syncSelection()
+  window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('beforeunload', beforeUnloadFlush)
+  tickInt = setInterval(() => {
+    nowTick.value = Date.now()
+    // 计时中每 30 秒落一次累计，避免异常退出丢时长
+    if (timer.nodeId && timer.startedAt && nowTick.value - timer.startedAt >= 30000) {
+      const ms = nowTick.value - timer.startedAt
+      store.addNodeWritingMs(timer.nodeId, ms)
+      timer.startedAt = nowTick.value
+    }
+  }, 1000)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('beforeunload', beforeUnloadFlush)
+  if (tickInt) clearInterval(tickInt)
+  if (noticeTimer) clearTimeout(noticeTimer)
+  flushTimer()
+})
+</script>

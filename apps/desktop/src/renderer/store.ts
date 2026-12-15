@@ -5,6 +5,8 @@ import {
   BUILTIN_SENSITIVE_WORDS,
   DEFAULT_PRESET,
   applyLayout,
+  applyLayoutRich,
+  hasInlineFormat,
   countChineseWords,
   contentHash,
   buildChapterDocx,
@@ -25,6 +27,10 @@ import {
   type InspirationNote,
   type PomodoroSettings,
   type FeeSettings,
+  type StoryNode,
+  type StoryNodeKeyPoint,
+  type StoryNodeLink,
+  type StoryNodeLinkKind,
 } from '@inkforge/core'
 
 function uid(prefix: string): string {
@@ -106,6 +112,10 @@ function todayKey(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** 小说节点独立窗口是 storyNodes 的唯一编辑方：远端广播可能滞后，不能覆盖本窗口的节点数据。 */
+const isStoryNodesWindow =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('win') === 'storynodes'
+
 export const useStore = defineStore('inkforge', () => {
   const books = ref<Book[]>([])
   const characters = ref<Character[]>([])
@@ -127,6 +137,8 @@ export const useStore = defineStore('inkforge', () => {
   const sensitiveSourceUrls = ref<string[]>([])
   const pomodoro = ref<PomodoroSettings>(mergePomodoro())
   const feeSettings = ref<FeeSettings>(mergeFeeSettings())
+  /** 小说节点：工作台「细纲 + 完成度」，与大纲独立，按书隔离。 */
+  const storyNodes = ref<StoryNode[]>([])
   const lastCloudSyncAt = ref(0)
 
   const syncState = ref<'idle' | 'syncing' | 'success' | 'error'>('idle')
@@ -158,6 +170,7 @@ export const useStore = defineStore('inkforge', () => {
   const bookCharacters = computed(() => characters.value.filter((c) => c.bookId === currentBookId.value))
   const bookRelations = computed(() => relations.value.filter((r) => r.bookId === currentBookId.value))
   const bookOutlines = computed(() => outlines.value.filter((n) => n.bookId === currentBookId.value))
+  const bookStoryNodes = computed(() => storyNodes.value.filter((n) => n.bookId === currentBookId.value))
 
   const totalWords = computed(() => {
     if (!currentBook.value) return 0
@@ -289,6 +302,7 @@ export const useStore = defineStore('inkforge', () => {
     outlines.value = outlines.value.filter((n) => n.bookId !== id)
     history.value = history.value.filter((h) => h.bookId !== id)
     inspirations.value = inspirations.value.filter((n) => n.bookId !== id)
+    storyNodes.value = storyNodes.value.filter((n) => n.bookId !== id)
     openTabs.value = openTabs.value.filter((t) => t !== id)
     if (currentBookId.value === id) {
       const next = openTabs.value[openTabs.value.length - 1] ?? books.value[0]?.id
@@ -400,13 +414,21 @@ export const useStore = defineStore('inkforge', () => {
     if (!c) return
     pushVersion(c, '排版前快照')
     const p = presets.value.find((x) => x.id === presetId) ?? DEFAULT_PRESET
-    c.content = applyLayout(c.content, {
+    const opt = {
       indentChars: p.bodyIndentChars,
       blankBetweenParagraphs: blankBetween,
       trimTrailingSpace: true,
-    })
-    // 一键排版按纯文本重排缩进/空行，原有行内富文本格式不再保留
-    delete c.contentHtml
+    }
+    if (c.contentHtml && hasInlineFormat(c.contentHtml)) {
+      // 保留行内格式（加粗/斜体/下划线/颜色/字体），只重排首行缩进与段间空行
+      const r = applyLayoutRich(c.contentHtml, opt)
+      c.content = r.content
+      if (r.contentHtml && hasInlineFormat(r.contentHtml)) c.contentHtml = r.contentHtml
+      else delete c.contentHtml
+    } else {
+      c.content = applyLayout(c.content, opt)
+      delete c.contentHtml
+    }
     c.updatedAt = Date.now()
     c.hash = contentHash(c.content)
     c.rev += 1
@@ -794,6 +816,240 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
+  // ------------------------------------------------------------------ 小说节点（细纲 + 重要内容清单）
+
+  /** 当前章节所在卷；找不到时为 undefined（未分卷）。 */
+  function currentVolumeId(): string | undefined {
+    const b = currentBook.value
+    if (!b) return undefined
+    for (const v of b.volumes) {
+      if (v.chapters.some((c) => c.id === currentChapterId.value)) return v.id
+    }
+    return undefined
+  }
+
+  function addStoryNode(input?: {
+    title?: string
+    summary?: string
+    /** 传 null 明确未分卷；不传则默认取当前章节所在卷 */
+    volumeId?: string | null
+    chapterId?: string
+  }): StoryNode | null {
+    const b = currentBook.value
+    if (!b) return null
+    let volumeId: string | undefined
+    if (input && 'volumeId' in input) {
+      volumeId =
+        input.volumeId && b.volumes.some((v) => v.id === input.volumeId) ? input.volumeId : undefined
+    } else {
+      volumeId = currentVolumeId()
+    }
+    const sameGroup = storyNodes.value.filter(
+      (n) => n.bookId === b.id && (n.volumeId ?? '') === (volumeId ?? '')
+    )
+    const order = sameGroup.reduce((m, n) => Math.max(m, n.order), -1) + 1
+    const now = Date.now()
+    const node: StoryNode = {
+      id: uid('sn'),
+      bookId: b.id,
+      volumeId,
+      title: input?.title?.trim() || `新节点 ${bookStoryNodes.value.length + 1}`,
+      summary: input?.summary ?? '',
+      keyPoints: [],
+      links: [],
+      order,
+      chapterId: input?.chapterId || undefined,
+      createdAt: now,
+      updatedAt: now,
+    }
+    storyNodes.value.push(node)
+    persist(180)
+    return node
+  }
+
+  function updateStoryNode(
+    id: string,
+    patch: Partial<
+      Pick<
+        StoryNode,
+        | 'title'
+        | 'summary'
+        | 'volumeId'
+        | 'dueDate'
+        | 'chapterId'
+        | 'plannedWords'
+        | 'manualDone'
+        | 'tags'
+        | 'order'
+      >
+    >
+  ) {
+    const n = storyNodes.value.find((x) => x.id === id)
+    if (!n) return
+    if ('volumeId' in patch) {
+      if (patch.volumeId && !currentBook.value?.volumes.some((v) => v.id === patch.volumeId)) {
+        delete patch.volumeId
+      }
+      if (patch.volumeId === undefined) delete n.volumeId
+      else if (patch.volumeId) n.volumeId = patch.volumeId
+    }
+    if ('chapterId' in patch) {
+      if (!patch.chapterId || !findChapter(patch.chapterId)) delete n.chapterId
+      else n.chapterId = patch.chapterId
+    }
+    if ('dueDate' in patch) {
+      if (!patch.dueDate) delete n.dueDate
+      else n.dueDate = patch.dueDate
+    }
+    if (patch.title !== undefined) n.title = patch.title
+    if (patch.summary !== undefined) n.summary = patch.summary
+    if (patch.plannedWords !== undefined) {
+      if (!patch.plannedWords || patch.plannedWords <= 0) delete n.plannedWords
+      else n.plannedWords = Math.round(patch.plannedWords)
+    }
+    if (patch.manualDone !== undefined) n.manualDone = patch.manualDone
+    if (patch.tags !== undefined) n.tags = patch.tags
+    if (patch.order !== undefined) n.order = patch.order
+    n.updatedAt = Date.now()
+    persist(350)
+  }
+
+  function removeStoryNode(id: string) {
+    storyNodes.value = storyNodes.value.filter((n) => n.id !== id)
+    persist(180)
+  }
+
+  function addKeyPoint(nodeId: string, text: string, keywords?: string[]): StoryNodeKeyPoint | null {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    const t = text.trim()
+    if (!n || !t) return null
+    const kws = (keywords ?? []).map((k) => k.trim()).filter(Boolean)
+    const kp: StoryNodeKeyPoint = {
+      id: uid('kp'),
+      text: t,
+      done: false,
+    }
+    if (kws.length) kp.keywords = kws
+    n.keyPoints.push(kp)
+    // 有重要内容清单后，完成度以清单为准
+    if (n.manualDone) delete n.manualDone
+    n.updatedAt = Date.now()
+    persist(180)
+    return kp
+  }
+
+  function updateKeyPoint(
+    nodeId: string,
+    kpId: string,
+    patch: Partial<Pick<StoryNodeKeyPoint, 'text' | 'keywords' | 'done'>>
+  ) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    const kp = n?.keyPoints.find((k) => k.id === kpId)
+    if (!n || !kp) return
+    if (patch.text !== undefined) kp.text = patch.text.trim() || kp.text
+    if (patch.keywords !== undefined) {
+      const kws = patch.keywords.map((k) => k.trim()).filter(Boolean)
+      if (kws.length) kp.keywords = kws
+      else delete kp.keywords
+    }
+    if (patch.done !== undefined) {
+      kp.done = !!patch.done
+      if (kp.done) kp.doneAt = Date.now()
+      else delete kp.doneAt
+    }
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  function removeKeyPoint(nodeId: string, kpId: string) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    if (!n) return
+    n.keyPoints = n.keyPoints.filter((k) => k.id !== kpId)
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  /** 勾选/取消节点完成：有重要内容时全部勾选/取消，否则改 manualDone。 */
+  function setStoryNodeCompleted(nodeId: string, done: boolean) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    if (!n) return
+    if (n.keyPoints.length > 0) {
+      for (const kp of n.keyPoints) {
+        kp.done = done
+        if (done) kp.doneAt = Date.now()
+        else delete kp.doneAt
+      }
+    } else {
+      if (done) n.manualDone = true
+      else delete n.manualDone
+    }
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  /** 采纳本地关键词检测结果：把命中的重要内容标记为已写（不取消其它勾选）。 */
+  function markKeyPointsDone(nodeId: string, kpIds: string[]) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    if (!n) return
+    const set = new Set(kpIds)
+    for (const kp of n.keyPoints) {
+      if (set.has(kp.id) && !kp.done) {
+        kp.done = true
+        kp.doneAt = Date.now()
+      }
+    }
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  function addNodeLink(
+    nodeId: string,
+    kind: StoryNodeLinkKind,
+    name: string,
+    note?: string
+  ): StoryNodeLink | null {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    const t = name.trim()
+    if (!n || !t) return null
+    const link: StoryNodeLink = { id: uid('nl'), kind, name: t }
+    if (note?.trim()) link.note = note.trim()
+    if (kind === 'foreshadow') link.resolved = false
+    n.links.push(link)
+    n.updatedAt = Date.now()
+    persist(180)
+    return link
+  }
+
+  function updateNodeLink(
+    nodeId: string,
+    linkId: string,
+    patch: Partial<Pick<StoryNodeLink, 'kind' | 'name' | 'note' | 'resolved'>>
+  ) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    const link = n?.links.find((l) => l.id === linkId)
+    if (!n || !link) return
+    Object.assign(link, patch)
+    if ('note' in patch && !patch.note) delete link.note
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  function removeNodeLink(nodeId: string, linkId: string) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    if (!n) return
+    n.links = n.links.filter((l) => l.id !== linkId)
+    n.updatedAt = Date.now()
+    persist(180)
+  }
+
+  /** 累计节点写作时长（毫秒）。 */
+  function addNodeWritingMs(nodeId: string, ms: number) {
+    const n = storyNodes.value.find((x) => x.id === nodeId)
+    if (!n || !(ms > 0)) return
+    n.writingMs = (n.writingMs ?? 0) + Math.round(ms)
+    persist(180)
+  }
+
   // ------------------------------------------------------------------ 序列化 / 自动保存
 
   function serialize(): ProjectData {
@@ -816,6 +1072,7 @@ export const useStore = defineStore('inkforge', () => {
       pomodoro: pomodoro.value,
       feeSettings: feeSettings.value,
       lastCloudSyncAt: lastCloudSyncAt.value || undefined,
+      storyNodes: storyNodes.value,
     }
   }
 
@@ -845,14 +1102,14 @@ export const useStore = defineStore('inkforge', () => {
     }
   }
 
-  function persist(): void {
+  function persist(delayMs = 650): void {
     if (!hydrated.value) return
     autoSaveState.value = 'saving'
     if (saveTimer) clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       saveTimer = null
       void persistNow()
-    }, 650)
+    }, delayMs)
   }
 
   async function flushPersist(): Promise<void> {
@@ -884,8 +1141,11 @@ export const useStore = defineStore('inkforge', () => {
     void persistNow()
   }
 
-  /** 应用来自其它窗口/磁盘的更新，不触发回写，避免窗口间循环广播。 */
-  function applySerialized(raw: string): void {
+  /**
+   * 应用来自其它窗口/磁盘的更新，不触发回写，避免窗口间循环广播。
+   * remote=true 表示来自其它窗口的广播：小说节点窗口保留本地节点数据（本窗口是唯一编辑方，远端快照可能滞后）。
+   */
+  function applySerialized(raw: string, opts?: { remote?: boolean }): void {
     try {
       const d = JSON.parse(raw) as ProjectData
       // 若本窗口当前章节存在比远端更新的未落盘修改，合并时保留本地正文，避免多窗口并发覆盖正在输入的内容
@@ -906,6 +1166,13 @@ export const useStore = defineStore('inkforge', () => {
       sensitiveSourceUrls.value = d.sensitiveSourceUrls ?? []
       pomodoro.value = mergePomodoro(d.pomodoro)
       feeSettings.value = mergeFeeSettings(d.feeSettings)
+      if (!(opts?.remote && isStoryNodesWindow)) {
+        storyNodes.value = (d.storyNodes ?? []).map((n) => ({
+          ...n,
+          keyPoints: Array.isArray(n.keyPoints) ? n.keyPoints : [],
+          links: Array.isArray(n.links) ? n.links : [],
+        }))
+      }
       lastCloudSyncAt.value = d.lastCloudSyncAt ?? 0
       openTabs.value = (d.openTabs ?? []).filter((id) => books.value.some((b) => b.id === id))
       // 跟随保存方（主窗口）的当前书与章节，保证独立窗口操作的是同一本书
@@ -1086,14 +1353,17 @@ export const useStore = defineStore('inkforge', () => {
     books, characters, relations, outlines, sessions, presets, favoriteNames, recentNames,
     currentBookId, currentChapterId, openTabs, syncState, statusText,
     autoSaveState, autoSaveAt, autoSavePath, hydrated,
-    history, inspirations, sensitiveWords, sensitiveSourceUrls, pomodoro, feeSettings, lastCloudSyncAt,
-    currentBook, openBooks, currentChapter, bookCharacters, bookRelations, bookOutlines,
+    history, inspirations, sensitiveWords, sensitiveSourceUrls, pomodoro, feeSettings, storyNodes, lastCloudSyncAt,
+    currentBook, openBooks, currentChapter, bookCharacters, bookRelations, bookOutlines, bookStoryNodes,
     totalWords, chapterWords, targetWords, remainingWords, bookProgressPct, hasUnsyncedChanges,
     ensureCurrent, createBook, openBook, closeBookTab, updateBook, deleteBook,
     addVolume, renameVolume, addChapter, renameChapter, deleteChapter,
     findChapter, updateContent, formatCurrent, addPreset,
     snapshotCurrent, chapterHistory, restoreVersion, removeVersion,
     addCharacter, updateCharacter, removeCharacter, addRelation, updateRelation, removeRelation,
+    addStoryNode, updateStoryNode, removeStoryNode, currentVolumeId,
+    addKeyPoint, updateKeyPoint, removeKeyPoint, setStoryNodeCompleted, markKeyPointsDone,
+    addNodeLink, updateNodeLink, removeNodeLink, addNodeWritingMs,
     addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline, reorderOutline, reparentOutline,
     bookInspirations, addInspiration, updateInspiration, removeInspiration,
     allSensitiveWords, addSensitiveWords, removeSensitiveWord, setSensitiveSourceUrls,

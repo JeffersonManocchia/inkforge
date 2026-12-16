@@ -1,7 +1,9 @@
 /**
- * M2-A（BYOK）首批内置 AI 服务商预设。
- * 只放「展示信息 + 协议地址 + 额度查询能力」，不存任何密钥；
- * 密钥与请求都由桌面端主进程持有，渲染进程只拿到脱敏状态。
+ * M2-A（BYOK）内置 AI 服务商预设 + 动态服务商定义。
+ * - 只放「展示信息 + 协议地址 + 额度查询能力」，不存任何密钥；
+ *   密钥与请求都由桌面端主进程持有，渲染进程只拿到脱敏状态。
+ * - 内置预设之外，用户可在应用内新增自定义 OpenAI 兼容服务（名称、Base URL、模型列表、Key），
+ *   所有厂商的 Base URL / 模型列表 / 当前模型都可覆盖，见 AiProviderPublicState。
  */
 
 export interface QuotaSpec {
@@ -53,6 +55,24 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
       supported: false,
       label: '仅控制台查看',
       note: '智谱开放平台暂无公开的个人余额查询 API；免费档不扣费，赠送 token / 资源包请到控制台「财务中心」查看。',
+    },
+  },
+  {
+    id: 'hunyuan',
+    name: '腾讯混元 Hunyuan',
+    short: '混元',
+    baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
+    defaultModel: 'hunyuan-turbos-latest',
+    models: ['hunyuan-turbos-latest', 'hunyuan-t1-latest', 'hunyuan-lite', 'hunyuan-vision-latest'],
+    requiresKey: true,
+    keyUrl: 'https://console.cloud.tencent.com/hunyuan/api-key',
+    consoleUrl: 'https://console.cloud.tencent.com/hunyuan',
+    freeNote:
+      'hunyuan-lite 长期免费；hunyuan-turbos / t1 每月赠送免费额度（以混元控制台为准）。API Key 在混元控制台「API 密钥」页新建，形如 sk-…；注意不要填成腾讯云 CAM 的 SecretId / SecretKey。',
+    quota: {
+      supported: false,
+      label: '仅控制台查看',
+      note: '混元没有 API Key 级别的余额查询接口；免费额度与资源包请在混元控制台（或迁移后的 TokenHub 控制台）查看。',
     },
   },
   {
@@ -145,21 +165,6 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     },
   },
   {
-    id: 'custom',
-    name: '自定义（OpenAI 兼容）',
-    short: '自定义',
-    baseUrl: '',
-    defaultModel: '',
-    models: [],
-    requiresKey: true,
-    freeNote: '任何兼容 OpenAI chat/completions 的端点都可以接；若它其实是 DeepSeek / Kimi / 硅基流动的兼容地址，请直接选对应预设才能查余额。',
-    quota: {
-      supported: false,
-      label: '暂不支持查询',
-      note: '自定义端点没有统一的余额接口。若需要查余额，请选择对应的内置预设（DeepSeek / Kimi / 硅基流动 / OpenRouter）。',
-    },
-  },
-  {
     id: 'ollama',
     name: '本机 Ollama',
     short: 'Ollama',
@@ -176,6 +181,73 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
     },
   },
 ]
+
+/**
+ * 渲染进程可见的服务商状态（脱敏）。
+ * 主进程合并「内置预设 + 用户覆盖 + 自定义服务」后返回，窗口据此动态渲染，不再写死厂商列表。
+ */
+export interface AiProviderPublicState {
+  id: string
+  name: string
+  short: string
+  /** true = 内置预设；false = 用户在应用内添加的自定义服务 */
+  builtin: boolean
+  requiresKey: boolean
+  /** 当前生效的 Base URL（自定义服务可能为空，需用户填写） */
+  baseUrl: string
+  /** 预设默认 Base URL（自定义服务为空） */
+  defaultBaseUrl: string
+  /** 用户是否覆盖了 Base URL */
+  customBaseUrl: boolean
+  /** 当前选中的模型 */
+  model: string
+  /** 预设默认模型（自定义服务为空） */
+  defaultModel: string
+  /** 可选模型列表（去重：预设内置 + 用户添加 / 从 /models 拉取） */
+  models: string[]
+  /** 预设默认模型列表（自定义服务为空）；「恢复默认」时还原 */
+  defaultModels: string[]
+  keyUrl?: string
+  consoleUrl?: string
+  freeNote: string
+  quota: QuotaSpec
+  hasKey: boolean
+  keyMasked: string
+}
+
+/** 用户自定义服务（OpenAI 兼容端点）的最小元数据，配置在桌面端主进程文件中。 */
+export interface CustomProviderMeta {
+  id: string
+  name: string
+  createdAt: number
+}
+
+export const CUSTOM_PROVIDER_ID_PREFIX = 'custom-'
+
+export function isCustomProviderId(id: string): boolean {
+  return id.startsWith(CUSTOM_PROVIDER_ID_PREFIX)
+}
+
+/** 自定义服务的预设骨架：Base URL / 模型由用户在应用内填写，余额查询不支持。 */
+export function customProviderBase(meta: Pick<CustomProviderMeta, 'id' | 'name'>): AiProviderPreset {
+  const name = meta.name.trim() || '自定义服务'
+  return {
+    id: meta.id,
+    name,
+    short: name.length > 10 ? `${name.slice(0, 10)}…` : name,
+    baseUrl: '',
+    defaultModel: '',
+    models: [],
+    requiresKey: true,
+    freeNote:
+      '自定义 OpenAI 兼容服务（chat/completions + Bearer 鉴权）：名称、Base URL、API Key 与模型都由你在本机配置；模型列表可从该端点的 /models 接口拉取，也可手动添加。',
+    quota: {
+      supported: false,
+      label: '自定义服务·不支持查询',
+      note: '自定义端点没有统一的余额查询接口。若使用的是 DeepSeek / 硅基流动 / Kimi / OpenRouter 官方地址，建议直接选对应内置预设才能查余额。',
+    },
+  }
+}
 
 export function findAiProvider(id: string): AiProviderPreset | undefined {
   return AI_PROVIDERS.find((p) => p.id === id)

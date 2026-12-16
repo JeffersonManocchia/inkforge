@@ -26,11 +26,18 @@ const api = {
   fetchText: (url: string) => ipcRenderer.invoke('net:fetch-text', url),
   /** AI 服务配置（主进程持有 Key，这里只返回脱敏状态）。 */
   aiGetConfig: () => ipcRenderer.invoke('ai:get-config'),
-  /** 保存某家厂商的 Key / Base URL / 模型；未传入的字段保持原值。 */
+  /** 保存某家服务商的 Key / Base URL / 模型列表 / 当前模型（自定义服务还可改名）；未传入的字段保持原值。 */
   aiSaveProvider: (
     providerId: string,
-    patch: { apiKey?: string | null; baseUrl?: string; model?: string }
+    patch: { apiKey?: string | null; baseUrl?: string; model?: string; models?: string[]; name?: string }
   ) => ipcRenderer.invoke('ai:save-provider', providerId, patch),
+  /** 新增自定义 OpenAI 兼容服务（名称、Base URL、可选 Key 与默认模型）。 */
+  aiAddProvider: (payload: { name: string; baseUrl: string; apiKey?: string; model?: string; models?: string[] }) =>
+    ipcRenderer.invoke('ai:add-provider', payload),
+  /** 删除自定义服务（内置预设不可删）。 */
+  aiRemoveProvider: (providerId: string) => ipcRenderer.invoke('ai:remove-provider', providerId),
+  /** 从服务商 /models 拉取模型列表（只读 GET，用已保存的 Base URL 与 Key）。 */
+  aiFetchModels: (providerId: string) => ipcRenderer.invoke('ai:fetch-models', providerId),
   /** 查询某家厂商的剩余额度（只读 GET，不触发推理与扣费）。 */
   aiQueryQuota: (providerId: string) => ipcRenderer.invoke('ai:query-quota', providerId),
   /** 用系统浏览器打开 http/https 链接（申请 Key、查看额度控制台）。 */

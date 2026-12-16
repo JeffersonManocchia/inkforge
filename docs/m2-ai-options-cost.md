@@ -180,11 +180,64 @@
 
 - **接口推导**：相对端点（`/user/balance`、`/v1/user/info`、`/v1/users/me/balance`）取当前 Base URL 的 `origin` 拼接；OpenRouter 固定官方地址。把 Base URL 指向镜像/代理/本地 mock 时查询也走同一站点。
 - **只读且容错**：主进程 `fetch` GET，超时 10 秒；401 / 403 / 404 / 429 / 5xx 翻译成中文可操作提示，并附厂商返回的原始 `message`；网络失败提示检查网络 / 代理 / Base URL。查询按钮在未配置 Key 时禁用；保存 Key 后自动查询一次。
-- **多厂商视图**：左侧 8 家预设按「0 元优先」排序（智谱 → 硅基流动 → DeepSeek → 百炼 → Kimi → OpenRouter → 自定义 → Ollama），显示已配置状态与最近余额；顶部「刷新全部额度」串行查询所有已配置且支持查询的厂商并汇总成功/失败数。
+- **多厂商视图**：左侧列表由主进程动态下发（内置 8 家按「0 元优先」排序：智谱 → 混元 → 硅基流动 → DeepSeek → 百炼 → Kimi → OpenRouter → Ollama，用户自定义服务排在 Ollama 之前），显示已配置状态与最近余额；顶部「刷新全部额度」串行查询所有已配置且支持查询的厂商并汇总成功/失败数。
 - **本地缓存**：最近结果存窗口 `localStorage`（`inkforge.ai.quota.v1`），重开窗口先展示上次结果再自动刷新；清除 Key 同时清掉该家缓存。
 - **安全边界**：Key 只存本机 `userData/ai/config.json`（自动化隔离目录为 `INKFORGE_DATA_DIR/ai/config.json`）；渲染进程只拿到 `hasKey + 脱敏 Key（前 3 后 4）`，明文 Key 不下发渲染进程，不进入草稿 JSON、不随云同步/导出。
 - **外链白名单**：申请 Key / 控制台按钮经 `app:open-external` 仅允许 `http/https` 打开系统浏览器。
-- **代码位置**：预设与纯解析器 `packages/core/src/ai/providers.ts`、`packages/core/src/ai/quota.ts`（单测 `quota.test.ts`）；主进程 `apps/desktop/electron/ai.ts`（IPC：`ai:get-config` / `ai:save-provider` / `ai:query-quota` / `app:open-external`）；窗口 `apps/desktop/src/renderer/components/AiQuotaWindow.vue`。
+- **代码位置**：预设与纯解析器 `packages/core/src/ai/providers.ts`、`packages/core/src/ai/quota.ts`（单测 `quota.test.ts`）；主进程 `apps/desktop/electron/ai.ts`（IPC：`ai:get-config` / `ai:save-provider` / `ai:query-quota` / `app:open-external`，第 9 节新增 `ai:add-provider` / `ai:remove-provider` / `ai:fetch-models`）；窗口 `apps/desktop/src/renderer/components/AiQuotaWindow.vue`。
 - **口径提醒**：有余额接口的厂商显示的是**账户余额 / 授信**；免费额度（百炼每模型 100 万、智谱资源包、硅基代金券有效期等）是另一套口径，仍需以控制台为准。
 
 > 后续 M2「AI 核对」将复用同一套配置（`aiGetConfig` / `aiSaveProvider`）与主进程代理：默认走各家免费档，失败降级 M1 本地关键词检测。
+
+
+## 9. 第 8 轮：混元接入 + 服务商配置全面动态化（2026-12-16 已实现）
+
+作者要求：把腾讯混元加入 AI 列表；各家 AI 的接入配置写成动态的、可直接在应用里配置（含模型选择）；并确认创建 API Key 时该填 Key 的 ID 还是 Key 本身。
+
+### 9.1 新增内置预设：腾讯混元 Hunyuan
+
+| 项 | 值 |
+|---|---|
+| Base URL（OpenAI 兼容） | `https://api.hunyuan.cloud.tencent.com/v1` |
+| 默认模型 | `hunyuan-turbos-latest`（每月赠送免费额度） |
+| 候选模型 | `hunyuan-turbos-latest`、`hunyuan-t1-latest`、`hunyuan-lite`（长期完全免费，能力较弱）、`hunyuan-vision-latest` |
+| 获取 API Key | `https://console.cloud.tencent.com/hunyuan/api-key`（混元控制台 → API 密钥，新建后形如 `sk-…`，只显示一次） |
+| 余额查询 | ❌ 无 API Key 级余额接口，仅控制台查看（免费额度 / 资源包在混元控制台或迁移后的 TokenHub 控制台） |
+| 提醒 | 新建模型服务 / API Key 正在迁移至腾讯云 TokenHub（`https://tokenhub.tencentmaas.com/v1`），老账号兼容接口仍可用；可把新地址作为自定义服务接入 |
+
+至此内置预设 8 家：智谱、混元、硅基流动、DeepSeek、百炼、Kimi、OpenRouter、Ollama；原有的静态「custom」预设移除，改为应用内任意新增自定义服务。
+
+### 9.2 填 Key 的 ID 还是 Key 本身？
+
+**填密钥值本身**（字符串），不是控制台里密钥的 ID / 名称：
+
+| 厂商 | 粘贴什么 | 不要填 |
+|---|---|---|
+| DeepSeek | `sk-…` 整串 API Key | 名称 / 备注 |
+| 混元 | 混元控制台「API 密钥」页新建得到的 API KEY 值（`sk-…`）；旧版控制台是 SecretId 旁边的 **SecretKey**（32 位） | 密钥 ID / 名称、腾讯云 CAM 的 **SecretId**（两套鉴权体系，填了会 401） |
+| 硅基流动 | 控制台「API 密钥」里新建的 `sk-…` | 密钥名称 / AK 的 ID |
+| Kimi | Moonshot 控制台新建的 `sk-…` | 名称 / 备注 |
+| OpenRouter | `sk-or-v1-…` | 名称 / 标签 |
+| 智谱 | 控制台「API 密钥」页的密钥串（`id.secret` 形式整串复制） | 密钥 ID 单独一段 |
+| 阿里百炼 | 控制台 API-KEY 的 `sk-…` | AccessKey ID / Secret（那是阿里云 AK，不用于此接口） |
+| 自定义服务 | 该网关 / 中转站 / 本地端点要求的 Bearer Token 原值；本地免鉴权端点（LM Studio 等）可留空 | — |
+
+窗口里 API Key 输入框下方已写明该提示；填错通常返回 401，窗口会把厂商原始报错一并显示。
+
+### 9.3 动态配置（主进程为唯一数据源）
+
+- **服务商列表动态下发**：`ai:get-config` 返回完整 `AiProviderPublicState[]`（id / 名称 / 是否内置 / Base URL 与默认值 / 当前模型与默认值 / 模型列表与默认列表 / 是否已配 Key / 脱敏 Key / 额度能力 / 提示文案），渲染端不再 import 静态厂商表，左侧列表、标题、表单全部由数据驱动。
+- **内置预设可覆盖**：每家都可改 Base URL、模型列表、当前模型；`恢复默认地址 / 模型`清空覆盖但保留 Key（配置里只剩 `apiKey`）。
+- **自定义服务**：点「＋ 添加自定义服务」填服务名称、Base URL（必填 http/https）、可选 API Key（本地免鉴权可留空）、可选默认模型；创建后作为独立条目（`custom-<时间戳36进制>`，id 前缀 `custom-`），带「自定义」标签，可改名称、删除（确认后连同 Key、模型、本地余额缓存一并清除）。任意 OpenAI 兼容（`/chat/completions` + Bearer）端点均可接入，例如中转站、企业网关、本地 LM Studio / vLLM、TokenHub（`https://tokenhub.tencentmaas.com/v1`）。
+- **模型选择**：
+  - 「拉取模型列表」→ 主进程 `GET {baseUrl}/models`（保留路径前缀：`/v1/models`、`/api/paas/v4/models` 等；OpenAI `data[].id`、Ollama `models[].name`、字符串数组都识别；只读、10 秒超时）。用本机已保存的 Key 作 Bearer（自定义服务无 Key 也会尝试请求，服务端要鉴权则返回 401 提示）；结果与现有列表保序去重合并，自动保存并给出「已拉取 N 个模型，新增 M 个」。
+  - `可选模型` 以 chip 展示：点击即选用，`×` 移除；下方输入可手动添加 `/models` 没返回的模型 ID；下拉框也可直接切换当前模型。
+  - 表单修改后出现「有未保存修改」，点「保存配置」一次提交 Base URL / 模型 / 列表 / 名称。
+- **配置格式 v2**（`userData/ai/config.json`，隔离目录为 `INKFORGE_DATA_DIR/ai/config.json`）：
+  `{ "version": 2, "providers": { "<id>": { "apiKey"?, "baseUrl"?, "model"?, "models"? } }, "customProviders": [ { "id", "name", "createdAt" } ] }`
+  旧 v1 中的 `custom` 条目在读取时自动迁移成名为「自定义服务（旧配置）」的自定义服务（id `custom-legacy`），不丢 Key。
+- **新增 IPC**：`ai:add-provider`、`ai:remove-provider`、`ai:fetch-models`；`ai:save-provider` 扩展支持 `models` 数组与（自定义服务）`name`。全部校验在串行读-改-写队列里完成，失败不落盘。
+- **纯函数与测试**：`packages/core/src/ai/models.ts`（`modelsEndpointFor` / `parseModelList` / `mergeModelIds`）及 `models.test.ts`；`providers.ts` 新增 `hunyuan`、`customProviderBase`、`isCustomProviderId`、`AiProviderPublicState`、`CustomProviderMeta`；`quota.test.ts` 同步。core 单测 34/34。
+- **安全不变**：明文 Key 只存在主进程配置文件，渲染进程与 IPC 响应中只有 `hasKey` + `hasKey` 脱敏串（前 3 后 4）；拉取模型列表同样由主进程携带 Bearer，不向渲染进程暴露 Key。测试中确认 `ai:get-config` 返回与草稿 JSON 均不含明文 Key。
+- **踩坑记录**：Vue `reactive` 的数组（Proxy）不能直接经 `contextBridge` 传给 preload（报 `An object could not be cloned.`），保存配置的 patch 需转成纯对象 / 纯数组再调用 IPC。
+- **验证**：隔离数据目录 + 本地 mock 厂商（`/hy/v1/models`、`/v1/models`、`/user/balance`、`/relay/v1/models`、`/unauth/v1/models`、`/err/v1/models`）CDP 端到端 39/39：内置 8 家顺序、混元展示/默认值/Key 提示、保存 Key + 改地址 + 拉取合并、手动增删模型与切换保存、恢复默认、DeepSeek 自动查余额 ¥66.66 + 拉取新模型、新增中转站自定义服务与拉取/改名、500 错误提示、删除、无 Key 本地服务拉取、非法 Key/URL 校验、刷新全部汇总、窗口关闭重开配置与余额缓存持久化、明文 Key 不下发、旧配置 `custom-legacy` 迁移。截图核对混元页与自定义服务页布局。

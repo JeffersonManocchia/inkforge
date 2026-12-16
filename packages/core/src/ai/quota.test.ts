@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { AI_PROVIDERS, findAiProvider } from './providers.js'
+import { AI_PROVIDERS, customProviderBase, findAiProvider, isCustomProviderId } from './providers.js'
 import {
   currencyLabel,
   explainQuotaError,
@@ -17,13 +17,27 @@ import {
 test('AI_PROVIDERS 预设齐全且 id 唯一、额度能力标注正确', () => {
   const ids = AI_PROVIDERS.map((p) => p.id)
   assert.equal(new Set(ids).size, ids.length)
-  for (const id of ['zhipu', 'siliconflow', 'deepseek', 'bailian', 'kimi', 'openrouter', 'custom', 'ollama']) {
+  for (const id of ['zhipu', 'hunyuan', 'siliconflow', 'deepseek', 'bailian', 'kimi', 'openrouter', 'ollama']) {
     assert.ok(findAiProvider(id), `缺少预设 ${id}`)
   }
   const supported = AI_PROVIDERS.filter((p) => p.quota.supported).map((p) => p.id).sort()
   assert.deepEqual(supported, ['deepseek', 'kimi', 'openrouter', 'siliconflow'])
   assert.equal(findAiProvider('ollama')?.requiresKey, false)
-  assert.equal(findAiProvider('custom')?.baseUrl, '')
+  // 混元预设：OpenAI 兼容地址 + 0 元档模型，余额只读控制台
+  const hy = findAiProvider('hunyuan')!
+  assert.equal(hy.baseUrl, 'https://api.hunyuan.cloud.tencent.com/v1')
+  assert.equal(hy.requiresKey, true)
+  assert.equal(hy.quota.supported, false)
+  assert.ok(hy.models.includes('hunyuan-lite'))
+  assert.ok(hy.models.includes(hy.defaultModel))
+  // 静态 custom 预设已移除，改为应用内动态添加
+  assert.equal(findAiProvider('custom'), undefined)
+  const c = customProviderBase({ id: 'custom-abc', name: '我的中转站' })
+  assert.equal(c.id, 'custom-abc')
+  assert.equal(c.baseUrl, '')
+  assert.equal(c.quota.supported, false)
+  assert.equal(isCustomProviderId('custom-abc'), true)
+  assert.equal(isCustomProviderId('deepseek'), false)
 })
 
 test('quotaEndpointFor 按 Base URL 的 origin 拼接相对端点，完整端点保持固定', () => {
@@ -45,7 +59,8 @@ test('quotaEndpointFor 按 Base URL 的 origin 拼接相对端点，完整端点
   assert.equal(quotaEndpointFor(or, 'https://mirror.example/v1'), 'https://openrouter.ai/api/v1/credits')
 
   assert.equal(quotaEndpointFor(findAiProvider('zhipu')!, 'https://open.bigmodel.cn/api/paas/v4'), null)
-  assert.equal(quotaEndpointFor(findAiProvider('custom')!, 'http://localhost:8080/v1'), null)
+  assert.equal(quotaEndpointFor(findAiProvider('hunyuan')!, 'https://api.hunyuan.cloud.tencent.com/v1'), null)
+  assert.equal(quotaEndpointFor(customProviderBase({ id: 'custom-abc', name: 'x' }), 'http://localhost:8080/v1'), null)
   assert.equal(quotaEndpointFor(ds, 'not-a-url'), null)
 })
 
@@ -147,7 +162,8 @@ test('parseQuota 按厂商分派，不支持的厂商抛出明确错误', () => 
     1
   )
   assert.throws(() => parseQuota('zhipu', {}), /暂不支持/)
-  assert.throws(() => parseQuota('custom', {}), /暂不支持/)
+  assert.throws(() => parseQuota('hunyuan', {}), /暂不支持/)
+  assert.throws(() => parseQuota('custom-abc', {}), /暂不支持/)
 })
 
 test('explainQuotaError 给出可操作的中文提示', () => {

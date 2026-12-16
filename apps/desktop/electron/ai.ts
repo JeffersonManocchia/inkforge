@@ -5,8 +5,10 @@ import {
   AI_PROVIDERS,
   CUSTOM_PROVIDER_ID_PREFIX,
   chatEndpointFor,
+  congestionFallbackModel,
   customProviderBase,
   explainChatError,
+  extractAiErrorMessage,
   explainQuotaError,
   findAiProvider,
   isCustomProviderId,
@@ -16,6 +18,7 @@ import {
   parseModelList,
   parseQuota,
   quotaEndpointFor,
+  shouldDisableThinking,
   type AiProviderPreset,
   type AiProviderPublicState,
   type ChatMessage,
@@ -63,6 +66,8 @@ interface ConfigResponse {
 const HTTP_TIMEOUT_MS = 10_000
 /** AI 生成（核对 / 润色 / 取名）可能较慢，单独给 120 秒超时 */
 const CHAT_TIMEOUT_MS = 120_000
+/** 正在进行的 AI 请求，用于窗口关闭时按 requestId 取消（释放厂商并发额度） */
+const activeChats = new Map<string, AbortController>()
 
 function aiConfigFile(): string {
   const override = process.env.INKFORGE_DATA_DIR
@@ -444,6 +449,8 @@ interface ChatResponse {
   usage?: ChatUsage
   error?: string
   httpStatus?: number
+  /** 因主模型免费通道拥堵（429/1305）自动改用备用模型时，记录原模型 ID */
+  fallbackFrom?: string
 }
 
 /** 校验并清洗发往模型的对话消息（只接受 system/user/assistant，限制条数与总字数）。 */
@@ -675,44 +682,119 @@ export function registerAiIpc(): void {
         : undefined
     const maxTokensRaw = typeof payload.maxTokens === 'number' && Number.isFinite(payload.maxTokens) ? payload.maxTokens : 2048
     const maxTokens = Math.max(64, Math.min(16384, Math.round(maxTokensRaw)))
-    const body: Record<string, unknown> = {
-      model,
-      messages: messages.messages,
-      stream: false,
-      max_tokens: maxTokens,
+    const makeBody = (modelId: string): Record<string, unknown> => {
+      const b: Record<string, unknown> = {
+        model: modelId,
+        messages: messages.messages,
+        stream: false,
+        max_tokens: maxTokens,
+      }
+      if (temperature !== undefined) b.temperature = temperature
+      // 智谱 GLM-4.5+ / GLM-4.7-Flash 默认开启深度思考，会把 max_tokens 全花在 reasoning_content 上，
+      // 导致正文为空或等待数十秒；这里显式关闭思考，只拿正文结果。
+      if (shouldDisableThinking(providerId, modelId)) b.thinking = { type: 'disabled' }
+      return b
     }
-    if (temperature !== undefined) body.temperature = temperature
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json',
     }
     if (st.apiKey) headers.Authorization = `Bearer ${st.apiKey}`
 
+    const requestId =
+      typeof payload.requestId === 'string' && payload.requestId.length > 0 && payload.requestId.length <= 80
+        ? payload.requestId
+        : ''
     const ctrl = new AbortController()
-    const timer = setTimeout(() => ctrl.abort(), CHAT_TIMEOUT_MS)
-    let res: Response
-    try {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal })
-    } catch {
-      const error = ctrl.signal.aborted
+    if (requestId) activeChats.set(requestId, ctrl)
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      ctrl.abort()
+    }, CHAT_TIMEOUT_MS)
+    const abortError = (): string =>
+      timedOut
         ? `AI 请求超时（${CHAT_TIMEOUT_MS / 1000} 秒）：文本可能过长或免费档排队较慢，请缩小范围（例如改用选区润色）或换用其他模型后重试`
-        : `无法连接 ${hostOf(url)}，请检查网络、代理或 Base URL`
-      return { ok: false, error }
+        : '已取消本次 AI 请求'
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, ms)
+        ctrl.signal.addEventListener(
+          'abort',
+          () => {
+            clearTimeout(t)
+            resolve()
+          },
+          { once: true }
+        )
+      })
+
+    // 429（如智谱 1305 免费通道访问量过大）属于瞬时错误：短暂等待后多次重试；
+    // 主模型是智谱 GLM-4.7-Flash 时，仍拥堵则自动改用同厂商免费备用模型 GLM-4-Flash。
+    const fallbackModel = congestionFallbackModel(providerId, model)
+    const attempts: Array<{ model: string; delayMs: number }> = [
+      { model, delayMs: 0 },
+      { model, delayMs: 900 },
+      { model, delayMs: 1800 },
+      { model, delayMs: 3000 },
+    ]
+    if (fallbackModel) {
+      attempts.push({ model: fallbackModel, delayMs: 800 }, { model: fallbackModel, delayMs: 1600 })
+    }
+
+    let res: Response | null = null
+    let raw: unknown = null
+    let usedModel = model
+    let fallbackFrom = ''
+    try {
+      for (const attempt of attempts) {
+        if (attempt.delayMs > 0) {
+          await wait(attempt.delayMs)
+          if (ctrl.signal.aborted) return { ok: false, error: abortError() }
+        }
+        let r: Response
+        try {
+          r = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(makeBody(attempt.model)),
+            signal: ctrl.signal,
+          })
+        } catch {
+          if (ctrl.signal.aborted) return { ok: false, error: abortError() }
+          return { ok: false, error: `无法连接 ${hostOf(url)}，请检查网络、代理或 Base URL` }
+        }
+        let text = ''
+        try {
+          text = await r.text()
+        } catch {
+          if (ctrl.signal.aborted) return { ok: false, error: abortError() }
+          text = ''
+        }
+        let parsedRaw: unknown = text
+        try {
+          parsedRaw = text ? JSON.parse(text) : null
+        } catch {
+          parsedRaw = text
+        }
+        res = r
+        raw = parsedRaw
+        usedModel = attempt.model
+        if (attempt.model !== model) fallbackFrom = model
+        if (r.status === 429) {
+          const detail = extractAiErrorMessage(parsedRaw)
+          // 余额不足 / 欠费（如 1113）换模型或重试都没用，直接返回提示
+          if (/1113|余额不足|欠费|无可用资源包/.test(detail)) break
+          // 其余 429（限流 / 1305 访问量过大）继续下一次重试或备用模型
+          continue
+        }
+        break
+      }
     } finally {
       clearTimeout(timer)
+      if (requestId) activeChats.delete(requestId)
     }
-    let text = ''
-    try {
-      text = await res.text()
-    } catch {
-      text = ''
-    }
-    let raw: unknown = text
-    try {
-      raw = text ? JSON.parse(text) : null
-    } catch {
-      raw = text
-    }
+    if (!res) return { ok: false, error: 'AI 请求失败（未收到响应）' }
     if (!res.ok) {
       return { ok: false, error: explainChatError(res.status, raw), httpStatus: res.status }
     }
@@ -723,14 +805,21 @@ export function registerAiIpc(): void {
         content: parsed.content,
         providerId,
         providerName: preset.name,
-        model: parsed.model || model,
+        model: parsed.model || usedModel,
         finishReason: parsed.finishReason,
         usage: parsed.usage,
+        ...(fallbackFrom ? { fallbackFrom } : {}),
       }
       return out
     } catch (err) {
       return { ok: false, error: errText(err) }
     }
+  })
+
+  /** 取消进行中的 AI 请求（续写窗口关闭 / 重新打开时调用，释放免费模型的并发占用）。 */
+  ipcMain.handle('ai:chat-abort', (_e, requestId: unknown) => {
+    if (typeof requestId === 'string' && requestId) activeChats.get(requestId)?.abort()
+    return { ok: true }
   })
 
   /** 仅允许打开 http/https 外链（申请 Key、查看额度控制台）。 */

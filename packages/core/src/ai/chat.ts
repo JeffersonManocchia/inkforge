@@ -116,6 +116,27 @@ export function extractAiErrorMessage(raw: unknown): string {
   return ''
 }
 
+/**
+ * 部分模型默认开启「深度思考 / 推理」，会在正文之前消耗大量 reasoning tokens：
+ * 输出额度较小时正文为空或极度变慢。智谱 GLM-4.5 及以上（含 GLM-4.7-Flash / GLM-5 系列）
+ * 支持在请求体里用 thinking:{type:'disabled'} 关闭思考，返回真正的答案。
+ */
+export function shouldDisableThinking(providerId: string, model: string): boolean {
+  if (providerId !== 'zhipu') return false
+  return /^glm-(?:4\.[5-9]|5)(?:[.\-]|$)/i.test((model || '').trim())
+}
+
+/**
+ * 免费模型通道拥堵（429 / 1305）时的同厂商备用模型：
+ * 仅当主模型确认是该厂商的免费拥堵型号时给出，避免把付费模型卷进来。
+ */
+export function congestionFallbackModel(providerId: string, model: string): string | null {
+  if (providerId !== 'zhipu') return null
+  const m = (model || '').trim().toLowerCase()
+  if (m === 'glm-4.7-flash') return 'glm-4-flash'
+  return null
+}
+
 /** 把 Chat Completions 的 HTTP 错误翻译成可操作的中文提示，并附厂商原文。 */
 export function explainChatError(status: number, raw: unknown): string {
   const detail = extractAiErrorMessage(raw)
@@ -127,7 +148,13 @@ export function explainChatError(status: number, raw: unknown): string {
   } else if (status === 400) {
     base = `请求被拒绝（HTTP ${status}）：可能是模型不支持对话 / 参数超出限制，请换一个模型或缩短文本`
   } else if (status === 429) {
-    base = `请求被限流或免费额度不足（HTTP ${status}）：免费档通常有速率限制，请稍后再试、换用其他模型，或稍后用其他厂商`
+    if (/1305|访问量过大|访问过于频繁|当前繁忙/.test(detail)) {
+      base = `模型当前访问量过大（HTTP 429，厂商错误码 1305）：这是厂商免费模型通道拥堵，不是你的 API Key 或额度问题（控制台可能仍显示「未使用」）；已自动重试仍未成功，请稍等片刻再试，或在「AI 额度」窗口换用其它模型（如 GLM-4-Flash）`
+    } else if (/1113|余额不足|欠费|无可用资源包/.test(detail)) {
+      base = `账户余额不足或无可用资源包（HTTP 429，厂商错误码 1113）：请到厂商控制台充值或切换免费模型，或换用其他厂商`
+    } else {
+      base = `请求被限流（HTTP 429）：免费档通常有速率 / 并发限制，请稍后再试、换用其他模型，或稍后用其他厂商`
+    }
   } else if (status >= 500) {
     base = `服务商暂时不可用（HTTP ${status}），请稍后重试`
   } else {

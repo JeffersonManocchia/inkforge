@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   chatEndpointFor,
+  congestionFallbackModel,
   explainChatError,
   extractAiErrorMessage,
   parseChatCompletion,
+  shouldDisableThinking,
 } from './chat.js'
 
 test('chatEndpointFor 保留路径前缀并拼 /chat/completions', () => {
@@ -54,4 +56,33 @@ test('explainChatError 分类中文提示并附厂商原文', () => {
   assert.ok(explainChatError(502, {}).includes('暂时不可用'))
   assert.equal(extractAiErrorMessage('{"error":{"message":"bad model"}}'), 'bad model')
   assert.equal(extractAiErrorMessage('<html>502</html>'), '')
+})
+
+test('shouldDisableThinking 仅对智谱支持关闭思考的 GLM 模型生效', () => {
+  assert.equal(shouldDisableThinking('zhipu', 'glm-4.7-flash'), true)
+  assert.equal(shouldDisableThinking('zhipu', 'glm-4.5-air'), true)
+  assert.equal(shouldDisableThinking('zhipu', 'glm-5.3-flashx'), true)
+  assert.equal(shouldDisableThinking('zhipu', 'glm-4-flash'), false)
+  assert.equal(shouldDisableThinking('deepseek', 'glm-4.7-flash'), false)
+  assert.equal(shouldDisableThinking('zhipu', 'custom-model'), false)
+})
+
+test('explainChatError 区分智谱 1305 通道拥堵与 1113 余额不足', () => {
+  const overload = explainChatError(429, { error: { code: '1305', message: '该模型当前访问量过大，请您稍后再试' } })
+  assert.ok(overload.includes('访问量过大'))
+  assert.ok(overload.includes('1305'))
+  assert.ok(overload.includes('不是你的 API Key 或额度问题'))
+  assert.ok(overload.includes('GLM-4-Flash'))
+  const noBalance = explainChatError(429, { error: { code: '1113', message: '余额不足或无可用资源包' } })
+  assert.ok(noBalance.includes('余额不足'))
+  assert.ok(noBalance.includes('1113'))
+  const plain = explainChatError(429, 'Too Many Requests')
+  assert.ok(plain.includes('被限流'))
+})
+
+test('congestionFallbackModel 仅对智谱 GLM-4.7-Flash 给出免费备用模型', () => {
+  assert.equal(congestionFallbackModel('zhipu', 'glm-4.7-flash'), 'glm-4-flash')
+  assert.equal(congestionFallbackModel('zhipu', 'glm-4-flash'), null)
+  assert.equal(congestionFallbackModel('zhipu', 'glm-4.7'), null)
+  assert.equal(congestionFallbackModel('deepseek', 'glm-4.7-flash'), null)
 })

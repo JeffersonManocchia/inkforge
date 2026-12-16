@@ -1063,6 +1063,7 @@ body.is-resizing { user-select: none !important; }
 .continue-mask { z-index: 85; }
 .continue-modal { width: min(1180px, 94vw); height: min(86vh, 860px); }
 .continue-title { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continue-fallback { color: var(--danger); white-space: nowrap; }
 .continue-len { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .continue-diff { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .continue-result-pane { min-width: 0; }

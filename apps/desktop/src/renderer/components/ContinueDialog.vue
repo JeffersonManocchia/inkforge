@@ -9,6 +9,9 @@
           <span v-if="meta.model" class="hint" data-role="continue-meta">
             {{ meta.providerName }} · {{ meta.model }}{{ meta.elapsedMs ? ` · 用时 ${(meta.elapsedMs / 1000).toFixed(1)} 秒` : '' }}
           </span>
+          <span v-if="meta.fallbackFrom" class="hint continue-fallback" data-role="continue-fallback">
+            已自动改用 {{ meta.model }}（{{ meta.fallbackFrom }} 通道拥堵）
+          </span>
         </div>
         <div class="spacer" style="flex: 1"></div>
         <label class="hint continue-len">
@@ -101,7 +104,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   CONTINUE_TARGET_DEFAULT,
   CONTINUE_TARGET_OPTIONS,
@@ -126,8 +129,10 @@ const error = ref('')
 const result = ref('')
 const finishReason = ref('')
 const targetChars = ref<number>(CONTINUE_TARGET_DEFAULT)
-const meta = reactive({ providerName: '', model: '', elapsedMs: 0, usage: 0 })
+const meta = reactive({ providerName: '', model: '', elapsedMs: 0, usage: 0, fallbackFrom: '' })
 let runSeq = 0
+/** 当前进行中请求的 ID：关闭窗口时通知主进程取消，避免白占免费模型并发额度 */
+let activeRequestId = ''
 
 const hasResult = computed(() => !!result.value.trim())
 const canApply = computed(() => !loading.value && hasResult.value)
@@ -154,11 +159,15 @@ async function run() {
       targetChars: target,
     })
     const maxTokens = Math.min(4096, Math.max(1024, Math.ceil(target * 2 + 256)))
+    const requestId = `continue-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+    activeRequestId = requestId
     const res = await window.inkforge?.aiChat({
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
       temperature: 0.85,
       maxTokens,
+      requestId,
     })
+    if (activeRequestId === requestId) activeRequestId = ''
     if (seq !== runSeq) return
     if (!res || !res.ok) {
       error.value = res?.error || 'AI 调用失败（未连接到主进程）'
@@ -173,6 +182,7 @@ async function run() {
     finishReason.value = res.finishReason || ''
     meta.providerName = res.providerName || ''
     meta.model = res.model || ''
+    meta.fallbackFrom = res.fallbackFrom || ''
     meta.elapsedMs = Date.now() - startedAt
     meta.usage = res.usage?.totalTokens || 0
   } catch (err) {
@@ -193,12 +203,21 @@ function apply() {
 }
 
 /** 关闭窗口：有结果且未确认时把续写文本交给父组件保存为副本；无结果直接关闭。 */
+function abortActive() {
+  if (!activeRequestId) return
+  const id = activeRequestId
+  activeRequestId = ''
+  void window.inkforge?.aiChatAbort?.(id)
+}
+
 function close() {
   runSeq++
   loading.value = false
+  abortActive()
   const pending = result.value.trim()
   emit('close', pending)
 }
 
 onMounted(run)
+onBeforeUnmount(abortActive)
 </script>

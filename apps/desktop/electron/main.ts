@@ -243,14 +243,31 @@ function setupMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-app.whenReady().then(() => {
-  registerAiIpc()
-  setupMenu()
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+// 单实例锁：多个实例共用同一 userData 会争用 Chromium 缓存目录
+// （报错 Unable to move the cache: 拒绝访问 (0x5) / Unable to create cache），
+// 且并发写同一份 drafts/autosave.json 有互相覆盖的风险。
+// 重复启动时聚焦已有窗口，不再创建第二个实例。userData 隔离目录各自持有独立锁，互不影响。
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const w = mainWindow
+    if (!w || w.isDestroyed()) return
+    if (w.isMinimized()) w.restore()
+    w.show()
+    w.focus()
   })
-})
+
+  app.whenReady().then(() => {
+    registerAiIpc()
+    setupMenu()
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

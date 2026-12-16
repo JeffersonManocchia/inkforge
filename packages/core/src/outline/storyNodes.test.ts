@@ -6,6 +6,8 @@ import {
   keyPointKeywords,
   nodeProgress,
   nodeStatus,
+  outlineToStoryDraft,
+  storyNodeToOutlineDraft,
 } from './storyNodes.js'
 import type { StoryNodeKeyPoint } from '../types.js'
 
@@ -54,4 +56,39 @@ test('nodeStatus 派生状态', () => {
     nodeStatus({ keyPoints: [{ id: 'k', text: 'x', done: true }], summary: '' }),
     'done'
   )
+})
+
+test('outlineToStoryDraft：标题与补充内容转为节点标题和细纲（空标题兜底）', () => {
+  const d = outlineToStoryDraft({ title: ' 退婚与觉醒 ', content: '\n  少年被退婚，洞中觉醒金手指。  \n' })
+  assert.deepEqual(d, { title: '退婚与觉醒', summary: '少年被退婚，洞中觉醒金手指。' })
+  assert.deepEqual(outlineToStoryDraft({ title: '   ', content: '' }), { title: '未命名节点', summary: '' })
+})
+
+test('storyNodeToOutlineDraft：细纲、重要内容、关联设定与节点信息整理成可编辑大纲文本', () => {
+  const d = storyNodeToOutlineDraft({
+    title: '退婚与觉醒',
+    summary: '少年被退婚，洞中觉醒戒指里的老爷爷。',
+    keyPoints: [
+      { id: 'k1', text: '退婚', done: true, keywords: ['退婚'] },
+      { id: 'k2', text: '觉醒金手指', done: false },
+    ],
+    links: [
+      { id: 'l1', kind: 'character', name: '药老', note: '戒指中的灵魂' },
+      { id: 'l2', kind: 'foreshadow', name: '婚约玉简', resolved: true },
+    ],
+    dueDate: '2026-12-31',
+    plannedWords: 8000,
+  })
+  assert.equal(d.title, '退婚与觉醒')
+  assert.ok(d.content.startsWith('少年被退婚，洞中觉醒戒指里的老爷爷。\n\n【重要内容】'))
+  assert.ok(d.content.includes('1. [已写] 退婚（关键词：退婚）'))
+  assert.ok(d.content.includes('2. [未写] 觉醒金手指'))
+  assert.ok(d.content.includes('【关联设定】'))
+  assert.ok(d.content.includes('- 人物：药老 — 戒指中的灵魂'))
+  assert.ok(d.content.includes('- 伏笔：婚约玉简（已回收）'))
+  assert.ok(d.content.includes('【节点信息】预计完成：2026-12-31 · 预计字数：8000'))
+
+  // 空节点只有兜底标题与空内容
+  const empty = storyNodeToOutlineDraft({ title: '', summary: '', keyPoints: [], links: [] })
+  assert.deepEqual(empty, { title: '未命名节点', content: '' })
 })

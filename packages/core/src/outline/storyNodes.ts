@@ -1,4 +1,4 @@
-import type { StoryNode, StoryNodeKeyPoint, StoryNodeLink } from '../types.js'
+import type { OutlineNode, StoryNode, StoryNodeKeyPoint, StoryNodeLink } from '../types.js'
 
 /** 节点完成度：由重要内容清单派生；清单为空时看 manualDone。 */
 export interface StoryNodeProgress {
@@ -131,4 +131,70 @@ export function nodeStatus(node: Pick<StoryNode, 'keyPoints' | 'manualDone' | 's
   if (p.completed) return 'done'
   if (p.done > 0 || (node.summary || '').trim() || (node.writingMs ?? 0) > 0) return 'doing'
   return 'todo'
+}
+
+// ------------------------------------------------------------------ 大纲节点 ⇄ 小说节点 一键互转草稿
+
+export interface OutlineToStoryDraft {
+  title: string
+  summary: string
+}
+
+/** 大纲节点 → 小说节点草稿：标题与补充内容直接作为节点标题与细纲；重要内容由作者后续自行补充。 */
+export function outlineToStoryDraft(outline: Pick<OutlineNode, 'title' | 'content'>): OutlineToStoryDraft {
+  const title = (outline.title || '').trim() || '未命名节点'
+  const summary = (outline.content || '').trim()
+  return { title, summary }
+}
+
+export interface StoryToOutlineDraft {
+  title: string
+  content: string
+}
+
+/**
+ * 小说节点 → 大纲节点草稿：标题、细纲、重要内容清单、关联设定与节点信息整理成大纲的补充内容。
+ * 输出为纯文本，便于在大纲/思维导图里继续编辑。
+ */
+export function storyNodeToOutlineDraft(
+  node: Pick<StoryNode, 'title' | 'summary' | 'keyPoints' | 'links'> &
+    Partial<Pick<StoryNode, 'dueDate' | 'plannedWords'>>
+): StoryToOutlineDraft {
+  const title = (node.title || '').trim() || '未命名节点'
+  const lines: string[] = []
+  const summary = (node.summary || '').trim()
+  if (summary) lines.push(summary)
+
+  const kps = node.keyPoints ?? []
+  if (kps.length) {
+    if (lines.length) lines.push('')
+    lines.push('【重要内容】')
+    kps.forEach((kp, i) => {
+      const kw = (kp.keywords ?? []).map((k) => k.trim()).filter(Boolean)
+      const tail = kw.length ? `（关键词：${kw.join('、')}）` : ''
+      lines.push(`${i + 1}. ${kp.done ? '[已写]' : '[未写]'} ${kp.text}${tail}`)
+    })
+  }
+
+  const links = node.links ?? []
+  if (links.length) {
+    if (lines.length) lines.push('')
+    lines.push('【关联设定】')
+    for (const l of links) {
+      const label = linkKindLabel(l.kind)
+      const note = l.note ? ` — ${l.note}` : ''
+      const resolved = l.kind === 'foreshadow' ? (l.resolved ? '（已回收）' : '（未回收）') : ''
+      lines.push(`- ${label}：${l.name}${note}${resolved}`)
+    }
+  }
+
+  const meta: string[] = []
+  if (node.dueDate) meta.push(`预计完成：${node.dueDate}`)
+  if (node.plannedWords && node.plannedWords > 0) meta.push(`预计字数：${node.plannedWords}`)
+  if (meta.length) {
+    if (lines.length) lines.push('')
+    lines.push(`【节点信息】${meta.join(' · ')}`)
+  }
+
+  return { title, content: lines.join('\n') }
 }

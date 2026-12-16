@@ -155,6 +155,12 @@
             </label>
             <button class="btn sm" @click="openPresetSettings">排版设置</button>
             <button class="btn sm" @click="findReplaceOpen = true">查找替换</button>
+            <button
+              class="btn sm proof-btn"
+              data-action="proofread"
+              title="检查当前章节的常见错别字与人物名疑似误写（依据人物卡姓名），逐条确认后修改"
+              @click="proofOpen = true"
+            >纠错<template v-if="proofHitCount"> ({{ proofHitCount }})</template></button>
             <span class="toolbar-sep"></span>
             <button
               class="btn sm ai-btn"
@@ -170,6 +176,8 @@
             >选区润色</button>
             <span class="hint fmt-tip">排版、格式、查找与 AI 润色在顶部；其它功能在右侧竖排工具栏</span>
           </div>
+
+          <FeeMeter @open-settings="feeOpen = true" />
 
           <div class="editor-wrap">
             <div class="editor">
@@ -660,6 +668,7 @@
     <HistoryDialog v-if="historyOpen" @close="historyOpen = false" @restored="onHistoryRestored" />
     <SensitiveDialog v-if="sensitiveOpen" @close="sensitiveOpen = false" />
     <FeeDialog v-if="feeOpen" @close="feeOpen = false" />
+    <ProofreadDialog v-if="proofOpen" @close="proofOpen = false" @fix="onProofFix" />
 
     <LoginDialog v-if="loginOpen" @close="loginOpen = false" @logged-in="onLoggedIn" />
 
@@ -670,8 +679,10 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type CSSProperties } from 'vue'
 import {
+  applyProofFix,
   countChineseWords,
   formatChapterTitle,
+  proofreadText,
   hasInlineFormat,
   htmlToPlain,
   nodeProgress,
@@ -684,6 +695,7 @@ import {
   type Chapter,
   type FormatPreset,
   type OutlineNode,
+  type ProofHit,
   type Volume,
 } from '@inkforge/core'
 import { useStore } from './store'
@@ -694,6 +706,8 @@ import HistoryDialog from './components/HistoryDialog.vue'
 import SensitiveDialog from './components/SensitiveDialog.vue'
 import PomodoroPanel from './components/PomodoroPanel.vue'
 import FeeDialog from './components/FeeDialog.vue'
+import FeeMeter from './components/FeeMeter.vue'
+import ProofreadDialog from './components/ProofreadDialog.vue'
 import PolishDialog from './components/PolishDialog.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
@@ -892,6 +906,42 @@ const historyOpen = ref(false)
 const sensitiveOpen = ref(false)
 const pomoOpen = ref(false)
 const feeOpen = ref(false)
+const proofOpen = ref(false)
+const proofCharacterNames = computed(() => {
+  const names: string[] = []
+  for (const c of store.bookCharacters) {
+    if (c.name) names.push(c.name)
+    for (const a of c.aliases || []) if (a) names.push(a)
+  }
+  return names
+})
+const proofHitCount = computed(() =>
+  proofreadText(store.currentChapter?.content || '', { characterNames: proofCharacterNames.value }).length
+)
+function onProofFix(hit: ProofHit) {
+  const c = store.currentChapter
+  if (!c) return
+  if (c.content.slice(hit.start, hit.end) !== hit.wrong) {
+    toast('正文内容已变化，已重新检测，请再次确认')
+    return
+  }
+  const replaced = richRef.value?.replacePlainRange(hit.start, hit.end, hit.expected) ?? false
+  if (replaced) {
+    toast(`已修改：${hit.wrong} → ${hit.expected}`)
+    return
+  }
+  // 无行内格式时退化为纯文本替换并重载（不损失格式）；有富文本格式则提示手动处理
+  if (!c.contentHtml) {
+    const fixed = applyProofFix(c.content, hit)
+    if (fixed.ok) {
+      store.updateContent(fixed.text, '')
+      void nextTick(() => richRef.value?.reload())
+      toast(`已修改：${hit.wrong} → ${hit.expected}`)
+      return
+    }
+  }
+  toast('替换失败：编辑器内容与正文不一致，请手动修改', true)
+}
 
 const closeDialog = ref(false)
 const closingBusy = ref(false)

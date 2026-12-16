@@ -66,6 +66,9 @@
         </template>
         <div v-else class="hint">尚未设置目标字数，填写后将估算写完时间与完结稿费。</div>
       </div>
+      <div class="hint" style="margin-top: 8px; line-height: 1.6">
+        这里的单价、日更字数与目标字数同时用于编辑器上方的「稿费激励」卡片：卡片按当前字数即时折算当前稿费，并每 5 秒自动刷新一次。
+      </div>
     </div>
   </div>
 </template>

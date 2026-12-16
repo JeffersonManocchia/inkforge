@@ -1035,3 +1035,100 @@ body.is-resizing { user-select: none !important; }
 .name-dialog-preview { margin-top: 8px; }
 .name-dialog-preview b { color: var(--text); font-weight: 600; }
 .name-dialog-tip { margin-top: 4px; line-height: 1.65; }
+
+/* ============================================================
+   第 11 轮新增：稿费激励卡片 / 错字与人物纠错
+   ============================================================ */
+
+/* ---- 稿费激励卡片（编辑区顶部） ---- */
+.fee-meter-wrap { flex: 0 0 auto; padding: 8px 12px 0; background: var(--editor-bg); }
+.fee-meter {
+  border: 1px solid var(--border); border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent-soft), var(--panel));
+  color: var(--text); padding: 8px 12px; display: flex; flex-direction: column; gap: 7px;
+}
+.fee-meter.collapsed { padding: 5px 10px; }
+.fm-collapsed { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.fm-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fm-badge {
+  flex: 0 0 auto; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+  background: var(--accent); color: #fff; letter-spacing: .5px;
+}
+.fm-price { font-size: 11.5px; color: var(--text-dim); }
+.fm-updated { font-size: 11px; color: var(--text-dim); white-space: nowrap; }
+.fm-main { display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+.fm-stat { display: flex; flex-direction: column; gap: 1px; min-width: 64px; }
+.fm-stat-main { padding-right: 14px; border-right: 1px solid var(--border); }
+.fm-label { font-size: 10.5px; color: var(--text-dim); line-height: 1.4; }
+.fm-fee { font-size: 22px; line-height: 1.15; color: var(--accent); font-variant-numeric: tabular-nums; letter-spacing: .2px; }
+.fm-num { font-size: 13px; line-height: 1.5; color: var(--text); font-variant-numeric: tabular-nums; }
+.fm-num small { font-size: 10px; color: var(--text-dim); font-weight: 400; }
+.fm-words b { font-variant-numeric: tabular-nums; }
+.fm-progress-row { display: flex; align-items: center; gap: 10px; }
+.fm-progress { flex: 1; min-width: 120px; max-width: 360px; margin: 0; }
+.fm-target-hint { font-size: 11px; color: var(--text-dim); line-height: 1.5; }
+.fm-target-hint b { color: var(--text); }
+.fm-no-target { font-size: 11px; }
+.fee-meter .btn.sm { padding: 2px 8px; font-size: 11px; }
+
+/* ---- 正文波浪线：CSS Custom Highlight API（不改动正文 DOM） ---- */
+::highlight(proof-typo) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #e05252;
+  text-decoration-thickness: 1.5px;
+}
+::highlight(proof-character) {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #d99124;
+  text-decoration-thickness: 1.5px;
+}
+.toolbar .proof-btn { white-space: nowrap; }
+.toolbar .proof-btn.has-hits { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+/* ---- 错字与人物纠错弹窗 ---- */
+.proof-modal { width: 820px; max-width: 94vw; max-height: 88vh; display: flex; flex-direction: column; }
+.proof-modal .proof-body { flex: 1; overflow-y: auto; min-height: 0; margin-top: 10px; display: flex; flex-direction: column; gap: 14px; }
+.proof-summary {
+  margin-top: 10px; padding: 7px 10px; border-radius: 7px; font-size: 12px; line-height: 1.7;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.proof-summary.ok { color: var(--success); }
+.proof-summary b { color: var(--accent); }
+.proof-group { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; background: var(--panel-2); }
+.proof-group-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.proof-group-head b { font-size: 13px; color: var(--text); }
+.proof-group-head .hint { font-size: 11px; flex: 1; min-width: 180px; line-height: 1.5; }
+.proof-count {
+  flex: 0 0 auto; min-width: 20px; text-align: center; font-size: 11px; padding: 0 6px;
+  border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+.proof-empty { padding: 4px 2px 2px; font-size: 12px; }
+.proof-row {
+  border-top: 1px dashed var(--border); padding: 9px 0 8px; display: flex; flex-direction: column; gap: 5px;
+}
+.proof-row:first-of-type { border-top: none; padding-top: 2px; }
+.proof-text { font-size: 13px; line-height: 1.75; color: var(--text); word-break: break-word; }
+.proof-ctx { color: var(--text-dim); }
+.proof-wrong {
+  background: transparent; font-weight: 600; padding: 0 1px; border-radius: 3px;
+  text-decoration-line: underline; text-decoration-style: wavy; text-decoration-thickness: 1.5px;
+}
+.proof-wrong.typo { color: #e05252; text-decoration-color: #e05252; }
+.proof-wrong.character { color: #c5821a; text-decoration-color: #d99124; }
+.proof-fix { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+.proof-arrow { color: var(--text-dim); }
+.proof-expected { color: var(--success); font-size: 13px; }
+.proof-tag {
+  font-size: 10.5px; padding: 1px 6px; border-radius: 999px; white-space: nowrap; line-height: 1.5;
+  border: 1px solid var(--border);
+}
+.proof-tag.typo { color: #b93c3c; border-color: #e0525255; background: #e0525212; }
+.proof-tag.character { color: #9a6a12; border-color: #d9912455; background: #d9912414; }
+.proof-reason { font-size: 11px; line-height: 1.5; }
+.proof-btns { display: flex; align-items: center; gap: 6px; justify-content: flex-end; margin-top: 1px; }
+.proof-accept { min-width: 74px; }
+.proof-dismiss { min-width: 68px; color: var(--text-dim); }
+.proof-foot { margin-top: 10px; font-size: 11px; line-height: 1.6; }

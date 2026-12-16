@@ -14,6 +14,7 @@
 - **章节编号风格**：写作设置可选中文数字（第一章）或阿拉伯数字（第1章），只影响之后新建的卷 / 章。
 - **富文本编辑器**：撤销/恢复、加粗、斜体、下划线、清除格式、字体、字体颜色、分隔线；`contentHtml` 在有行内格式时才保存。
 - **一键排版预设**：内置起点标准、番茄小说、纵横中文网三套预设，支持段间空行、自定义排版设置；排版保留富文本格式。
+- **稿费激励卡片**：编辑区顶部常驻激励卡片，按千字单价与当前全书字数实时显示当前稿费、当前字数、本章字数、日/月稿费与目标总稿费；每 5 秒刷新，可收起为紧凑条，点「设置」修改单价/日更/目标字数。
 - **查找替换**、选中字数与全文统计、目标字数进度、码字速度 / 有效时长、番茄钟、稿费估算。
 - **自动保存**：草稿原子写入，避免异常退出导致文件截断。
 
@@ -27,6 +28,7 @@
 ### 版本、检查与导出
 - **时光机**：为章节保存历史版本，可恢复；AI 润色 / 局部润色前自动写入历史版本。
 - **敏感词检测**：内置词库与自定义词。
+- **错字与人物纠错**：正文中用波浪线自动标出疑似问题（红色=常见错别字如「长用→常用」，橙色=人物名疑似误写如「肖炎→萧炎」，依据人物卡姓名/别名判定），不自动全量替换；顶部「纠错 (N)」按钮打开当前章节待确认清单，逐条附上下文、应改为的字与「√ 修改 / × 忽略」按钮，确认后才替换并保留富文本格式。
 - **导出 Word（.docx）**：支持导出单章 / 整本，保留加粗、斜体、下划线、颜色、字体等富文本格式。
 - **云同步（可选）**：未登录时纯本地使用，登录后可在设备间同步。
 
@@ -115,8 +117,8 @@ inkforge/
 │        ├─ App.vue               # 主写作界面（书架进入、目录、编辑器、设置、润色弹窗）
 │        ├─ WindowApp.vue         # 独立工具窗口入口
 │        ├─ store.ts              # Pinia：书籍/卷/章、节点、人物、时光机等状态与持久化
-│        ├─ components/           # RichEditor、PolishDialog、StoryNodesWindow、NameGenerator、
-│        │                        # AiQuotaWindow、LibraryView、CharacterWorkspace、InspirationWindow 等
+│        ├─ components/           # RichEditor、PolishDialog、ProofreadDialog、FeeMeter、StoryNodesWindow、
+│        │                        # NameGenerator、AiQuotaWindow、LibraryView、CharacterWorkspace、InspirationWindow 等
 │        └─ styles.css
 ├─ packages/
 │  └─ core/                       # 纯 TS 领域核心（可独立测试）
@@ -129,6 +131,7 @@ inkforge/
 │        ├─ document/ stats/ sync/ # 文档块、统计预测、同步适配
 │        ├─ textDiff.ts            # 润色左右对照（行对齐 + 字级 DP）
 │        ├─ rich.ts                # 富文本与纯文本处理
+│        ├─ proofread.ts           # 常见错别字词表 + 人物名误写检测（依据人物卡）
 │        └─ sensitive.ts           # 敏感词
 ├─ docs/                          # 方案、评估与规则文档
 ├─ scripts/                       # 辅助脚本
@@ -144,6 +147,7 @@ inkforge/
 | [`docs/plan-novel-nodes.md`](docs/plan-novel-nodes.md) | 工作台「小说节点」方案：重要内容清单、多章关联、AI 分批核对、编号统一等 |
 | [`docs/ai-features-plan-cost.md`](docs/ai-features-plan-cost.md) | AI 能力技术与费用评估（节点核对 / 全章与选区润色 / AI 取名 / 灵感随笔归纳串联） |
 | [`docs/m2-ai-options-cost.md`](docs/m2-ai-options-cost.md) | M2 AI 方案与费用决策（BYOK、免费额度、额度查询、动态服务商配置） |
+| [`docs/proofread-and-fee-meter.md`](docs/proofread-and-fee-meter.md) | 稿费激励卡片、常见错字词表与人物纠错判定规则说明 |
 | [`docs/ai-node-completion-feasibility.md`](docs/ai-node-completion-feasibility.md) | 节点完成度自动判定的算法 / 大模型可行性分析 |
 | [`docs/naming-rules.md`](docs/naming-rules.md) | 取名器分类规则、语料与组合算法说明 |
 

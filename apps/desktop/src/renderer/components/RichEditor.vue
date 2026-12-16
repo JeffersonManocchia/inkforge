@@ -67,7 +67,7 @@
 
 <script setup lang="ts">
 import { ref, watch, onMounted, onUnmounted, nextTick, type CSSProperties } from 'vue'
-import { htmlToPlain, plainToHtml } from '@inkforge/core'
+import { htmlToPlain, plainToHtml, proofreadText } from '@inkforge/core'
 import { useStore } from '../store'
 
 const props = defineProps<{
@@ -104,6 +104,7 @@ function reload() {
   savedRange = null
   isEmpty.value = !(el.textContent || '').replace(/\u200b/g, '').trim()
   emit('change', store.currentChapter?.content || '')
+  refreshProofHighlights()
 }
 
 /** 若 store 的正文比编辑器新（其它窗口/同步写入），无焦点时同步过来。 */
@@ -137,6 +138,7 @@ function onInput() {
   // 只有出现行内格式标签时才保存富文本；否则走纯文本路径，保证导出/统计行为与旧稿一致
   store.updateContent(plain, hasFormat(html) ? html : '')
   emit('change', plain)
+  refreshProofHighlights()
 }
 
 function onCompositionEnd() {
@@ -280,6 +282,164 @@ function replaceSelectedText(text: string): boolean {
   return true
 }
 
+// ---- 错字与人物名纠错：CSS Custom Highlight API 波浪线（不改动 DOM / 正文格式） ----
+type HighlightRegistry = {
+  set: (name: string, highlight: unknown) => void
+  delete: (name: string) => void
+}
+interface CharPos {
+  node: Text
+  offset: number
+}
+
+function highlightRegistry(): HighlightRegistry | null {
+  const css = (globalThis as unknown as { CSS?: { highlights?: HighlightRegistry } }).CSS
+  return css?.highlights ?? null
+}
+function highlightCtor(): (new (...ranges: Range[]) => unknown) | null {
+  const H = (globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight
+  return typeof H === 'function' ? H : null
+}
+function countNewlinesBefore(text: string, pos: number): number {
+  let n = 0
+  const end = Math.max(0, Math.min(pos, text.length))
+  for (let i = 0; i < end; i++) {
+    if (text.charCodeAt(i) === 10) n++
+  }
+  return n
+}
+/** 收集编辑器内所有文字节点字符（忽略 \n，换行由 <br>/块级标签体现）。 */
+function collectDomChars(): { text: string; positions: CharPos[] } {
+  const positions: CharPos[] = []
+  let text = ''
+  const el = editorRef.value
+  if (!el) return { text, positions }
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  let n = walker.nextNode()
+  while (n) {
+    const t = n as Text
+    const v = t.nodeValue || ''
+    for (let i = 0; i < v.length; i++) {
+      const ch = v[i]
+      if (ch === '\n' || ch === '\r') continue
+      text += ch
+      positions.push({ node: t, offset: i })
+    }
+    n = walker.nextNode()
+  }
+  return { text, positions }
+}
+/** 若 DOM 文字与 store 正文（去换行）一致，返回字符位置映射；否则返回 null（避免错位改动）。 */
+function buildTextMap(plainText: string): { positions: CharPos[] } | null {
+  const collected = collectDomChars()
+  const expected = plainText.replace(/[\r\n]/g, '')
+  if (collected.text !== expected) return null
+  return { positions: collected.positions }
+}
+function characterNames(): string[] {
+  const names: string[] = []
+  for (const c of store.bookCharacters) {
+    if (c.name) names.push(c.name)
+    for (const a of c.aliases || []) if (a) names.push(a)
+  }
+  return names
+}
+function refreshProofHighlights() {
+  const reg = highlightRegistry()
+  const H = highlightCtor()
+  if (!reg || !H) return
+  try {
+    reg.delete('proof-typo')
+    reg.delete('proof-character')
+  } catch {
+    /* 忽略 */
+  }
+  const text = store.currentChapter?.content || ''
+  if (!text) return
+  const hits = proofreadText(text, { characterNames: characterNames() })
+  if (!hits.length) return
+  const map = buildTextMap(text)
+  if (!map) return
+  const typoRanges: Range[] = []
+  const charRanges: Range[] = []
+  for (const h of hits) {
+    if (h.wrong.includes('\n') || h.wrong.includes('\r')) continue
+    const startIdx = h.start - countNewlinesBefore(text, h.start)
+    const endIdx = h.end - countNewlinesBefore(text, h.end)
+    if (startIdx < 0 || endIdx > map.positions.length || endIdx <= startIdx) continue
+    const p1 = map.positions[startIdx]
+    const p2 = map.positions[endIdx - 1]
+    try {
+      const range = document.createRange()
+      range.setStart(p1.node, p1.offset)
+      range.setEnd(p2.node, p2.offset + 1)
+      ;(h.kind === 'character' ? charRanges : typoRanges).push(range)
+    } catch {
+      /* 忽略单个失效范围 */
+    }
+  }
+  try {
+    if (typoRanges.length) reg.set('proof-typo', new H(...typoRanges))
+    if (charRanges.length) reg.set('proof-character', new H(...charRanges))
+  } catch {
+    /* 浏览器不支持时仅不显示波浪线，弹窗仍可用 */
+  }
+}
+
+/** 按正文纯文本偏移替换（用于纠错确认）；保留偏移外的富文本格式，映射不一致时返回 false。 */
+function replacePlainRange(start: number, end: number, expected: string): boolean {
+  const el = editorRef.value
+  if (!el) return false
+  const text = store.currentChapter?.content || ''
+  if (start < 0 || end > text.length || start >= end) return false
+  if (text.slice(start, end).includes('\n')) return false
+  const map = buildTextMap(text)
+  if (!map) return false
+  const startIdx = start - countNewlinesBefore(text, start)
+  const endIdx = end - countNewlinesBefore(text, end)
+  if (startIdx < 0 || endIdx > map.positions.length || endIdx <= startIdx) return false
+  const p1 = map.positions[startIdx]
+  const p2 = map.positions[endIdx - 1]
+  const range = document.createRange()
+  try {
+    range.setStart(p1.node, p1.offset)
+    range.setEnd(p2.node, p2.offset + 1)
+  } catch {
+    return false
+  }
+  el.focus()
+  const sel = window.getSelection()
+  if (sel) {
+    sel.removeAllRanges()
+    sel.addRange(range)
+  }
+  let ok = false
+  try {
+    ok = document.execCommand('insertText', false, expected)
+  } catch {
+    ok = false
+  }
+  if (!ok) {
+    try {
+      range.deleteContents()
+      const node = document.createTextNode(expected)
+      range.insertNode(node)
+      range.setStartAfter(node)
+      range.collapse(true)
+      if (sel) {
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+      ok = true
+    } catch {
+      return false
+    }
+  }
+  savedRange = null
+  onInput()
+  return ok
+}
+
 function restoreSelection() {
   const el = editorRef.value
   if (!el) return
@@ -335,6 +495,10 @@ watch(
     reload()
   }
 )
+watch(
+  () => store.bookCharacters.map((c) => `${c.name}|${(c.aliases || []).join(',')}`).join(';'),
+  () => refreshProofHighlights()
+)
 
 let onSelChange: (() => void) | undefined
 onMounted(() => {
@@ -344,6 +508,15 @@ onMounted(() => {
 })
 onUnmounted(() => {
   if (onSelChange) document.removeEventListener('selectionchange', onSelChange)
+  const reg = highlightRegistry()
+  if (reg) {
+    try {
+      reg.delete('proof-typo')
+      reg.delete('proof-character')
+    } catch {
+      /* 忽略 */
+    }
+  }
 })
 
 defineExpose({
@@ -352,6 +525,8 @@ defineExpose({
   insertExternalText,
   getSelectedText,
   replaceSelectedText,
+  replacePlainRange,
+  refreshProofHighlights,
   focusEditor: () => editorRef.value?.focus(),
 })
 </script>

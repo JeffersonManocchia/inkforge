@@ -1059,6 +1059,25 @@ body.is-resizing { user-select: none !important; }
   .polish-diff { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
 }
 
+/* ---- AI 续写确认窗口 ---- */
+.continue-mask { z-index: 85; }
+.continue-modal { width: min(1180px, 94vw); height: min(86vh, 860px); }
+.continue-title { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.continue-len { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.continue-diff { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.continue-result-pane { min-width: 0; }
+.continue-result-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.continue-text { background: var(--editor-bg); border-top: 1px solid var(--border); }
+.continue-loading { min-height: 240px; }
+.continue-error { margin: 12px 14px; }
+.continue-regen-hint {
+  margin: 10px 14px 0; padding: 7px 10px; border-radius: 8px;
+  background: var(--accent-soft); color: var(--accent); font-size: 12px;
+}
+@media (max-width: 860px) {
+  .continue-diff { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
+
 /* ---- AI 窗口：免费模型标签 / 默认服务 / 能力入口 ---- */
 .ai-side .ai-provider > .row { flex-wrap: wrap; row-gap: 2px; }
 .ai-free-tag {

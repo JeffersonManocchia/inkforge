@@ -174,7 +174,13 @@
               title="先在正文中选中一段文字，再点此用 AI 只润色选中部分"
               @click="openSelectionPolish"
             >选区润色</button>
-            <span class="hint fmt-tip">排版、格式、查找与 AI 润色在顶部；其它功能在右侧竖排工具栏</span>
+            <button
+              class="btn sm ai-btn"
+              data-action="continue-chapter"
+              title="卡文时让 AI 紧接本章末尾续写；结果在独立确认窗口中预览，确认后才追加到正文，未确认关闭自动保存为副本"
+              @click="openChapterContinue"
+            >AI 续写</button>
+            <span class="hint fmt-tip">排版、格式、查找与 AI 写作在顶部；其它功能在右侧竖排工具栏</span>
           </div>
 
           <FeeMeter @open-settings="feeOpen = true" />
@@ -653,6 +659,21 @@
       </div>
     </div>
 
+    <!-- AI 续写确认窗口（确认后追加，未确认关闭保存副本） -->
+    <ContinueDialog
+      v-if="continueOpen"
+      :key="continueKey"
+      :chapter-id="continueTarget.chapterId"
+      :chapter-title="continueTarget.chapterTitle"
+      :book-title="continueTarget.bookTitle"
+      :volume-title="continueTarget.volumeTitle"
+      :original="continueTarget.original"
+      :node-hint="continueTarget.nodeHint"
+      :character-hint="continueTarget.characterHint"
+      @apply="onContinueApply"
+      @close="onContinueClose"
+    />
+
     <!-- AI 润色对照确认 -->
     <PolishDialog
       v-if="polishOpen"
@@ -709,6 +730,7 @@ import FeeDialog from './components/FeeDialog.vue'
 import FeeMeter from './components/FeeMeter.vue'
 import ProofreadDialog from './components/ProofreadDialog.vue'
 import PolishDialog from './components/PolishDialog.vue'
+import ContinueDialog from './components/ContinueDialog.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const store = useStore()
@@ -1110,6 +1132,109 @@ function onPolishApply(text: string) {
   tracker = new StatsTracker(store.currentChapter?.content || '')
   refreshLive()
   toast('已替换选中的文字（替换前内容已存入时光机）')
+}
+
+// ---- AI 续写（独立确认窗口：确认后才追加到章节末尾，未确认关闭保存副本） ----
+const continueOpen = ref(false)
+const continueKey = ref(0)
+const continueTarget = reactive({
+  chapterId: '',
+  chapterTitle: '',
+  bookTitle: '',
+  volumeTitle: '',
+  original: '',
+  nodeHint: '',
+  characterHint: '',
+})
+
+/** 从当前书里收集本章关联小说节点摘要与人物名单（只作续写方向参考，控制长度）。 */
+function buildContinueHints(chapterId: string): { nodeHint: string; characterHint: string } {
+  const nodeLines: string[] = []
+  const nodes = store.bookStoryNodes.filter((n) => (n.chapterIds || []).includes(chapterId)).slice(0, 3)
+  for (const n of nodes) {
+    const parts = [`节点「${n.title}」`]
+    const summary = (n.summary || '').trim()
+    if (summary) parts.push(`细纲：${summary.slice(0, 260)}`)
+    const kps = n.keyPoints
+      .map((k) => k.text.trim())
+      .filter(Boolean)
+      .slice(0, 8)
+    if (kps.length) parts.push(`重要内容：${kps.join('、')}`)
+    nodeLines.push(parts.join('；'))
+  }
+  const nodeHint = nodeLines.join('\n').slice(0, 800)
+  const characterHint = sortCharactersByImportance(store.bookCharacters)
+    .slice(0, 12)
+    .map((c) => `${c.name}${c.role ? `（${c.role}）` : ''}`)
+    .join('、')
+    .slice(0, 400)
+  return { nodeHint, characterHint }
+}
+
+async function openChapterContinue() {
+  const c = store.currentChapter
+  if (!c) return
+  if (!(c.content || '').trim()) {
+    window.alert('当前章节还没有正文。请先写一小段，再让 AI 接着续写。')
+    return
+  }
+  const notReady = await ensureAiReady()
+  if (notReady) {
+    toast(notReady, true)
+    window.alert(notReady)
+    return
+  }
+  const book = store.currentBook
+  let volumeTitle = ''
+  for (const v of book?.volumes || []) {
+    if (v.chapters.some((x) => x.id === c.id)) {
+      volumeTitle = v.title
+      break
+    }
+  }
+  const hints = buildContinueHints(c.id)
+  Object.assign(continueTarget, {
+    chapterId: c.id,
+    chapterTitle: c.title,
+    bookTitle: book?.title || '',
+    volumeTitle,
+    original: c.content,
+    nodeHint: hints.nodeHint,
+    characterHint: hints.characterHint,
+  })
+  continueKey.value++
+  continueOpen.value = true
+}
+
+function onContinueApply(text: string) {
+  const targetId = continueTarget.chapterId
+  const r = store.applyChapterContinue(targetId, text)
+  if (!r.ok) {
+    toast(r.error || '追加失败', true)
+    window.alert(r.error || '追加失败')
+    return
+  }
+  continueOpen.value = false
+  refreshAfterContinue(targetId)
+  toast(`已把 AI 续写追加到章节末尾（+${r.appendedChars || 0} 字；追加前内容已存入时光机）`)
+}
+
+function onContinueClose(pending: string) {
+  const targetId = continueTarget.chapterId
+  continueOpen.value = false
+  const text = (pending || '').trim()
+  if (!text) return
+  const r = store.saveContinueCopy(targetId, text)
+  if (r.ok) toast(`未确认追加，已保存副本「${r.title}」（原文未改动，可随时删除）`)
+  else toast(r.error || '保存续写副本失败', true)
+}
+
+/** 确认追加后刷新编辑器与实时统计（仅当追加的仍是当前章节）。 */
+function refreshAfterContinue(chapterId: string) {
+  if (store.currentChapterId !== chapterId) return
+  tracker = new StatsTracker(store.currentChapter?.content || '')
+  refreshLive()
+  void nextTick(() => richRef.value?.reload())
 }
 
 const toastMsg = ref('')

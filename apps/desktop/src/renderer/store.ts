@@ -721,15 +721,16 @@ export const useStore = defineStore('inkforge', () => {
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   )
 
-  function addInspiration(title = '', content = ''): InspirationNote | null {
+  function addInspiration(title = '', content = '', tags: string[] = []): InspirationNote | null {
     if (!currentBookId.value) return null
     const now = Date.now()
+    const cleanTags = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean))).slice(0, 8)
     const n: InspirationNote = {
       id: uid('n'),
       bookId: currentBookId.value,
       title,
       content,
-      tags: [],
+      tags: cleanTags,
       pinned: false,
       createdAt: now,
       updatedAt: now,

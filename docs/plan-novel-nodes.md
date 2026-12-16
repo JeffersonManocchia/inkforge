@@ -141,3 +141,23 @@ export interface StoryNode {
 ### 9.4 验证
 - core 单测 **66/66**（新增 `outlineToStoryDraft`、`storyNodeToOutlineDraft`、`buildStoryNodesDocx` 测试）；`vue-tsc` 0 错；`electron-vite build` 通过。
 - 隔离目录 CDP **29/29**：大纲→小说节点转换提示/按钮态/不重复/落盘 sourceOutlineId；节点窗口合并其它窗口新建的节点；小说节点→大纲节点内容整理与落盘；大纲窗口收到广播实时出现新节点（4 行）；同卷拖拽换序落盘；跨卷拖拽弹确认→取消不变→确认后 volumeId 移除、分组与 order 重排；导出 `测试书-细纲.docx`（10,313 字节，解压校验含书名、卷名、节点标题、重要内容、关联章节、伏笔/人物、未分卷）。截图核对：大纲转换提示、节点窗口拖拽前/后、跨卷确认模态、导出成功提示。真实 `apps/desktop/drafts/autosave.json` 未被测试触碰（书为「我的新书 / 新书1」）。
+
+## 10. 第 13 轮（M3 体验修复，2026-12-17）：节点输入被广播重置 + 拖拽拿起动画
+
+### 10.1 输入丢失 / 文本框打不上字（根因与修复）
+- **根因**：节点窗口的标题、重要内容、关键词、标签、关联名称/备注都用 `:value` + `@change`。主窗口正文一输入就防抖自动保存并向其它窗口广播；节点窗口 `applySerialized` 会替换 `books` 等引用触发重渲染，Vue 的 `patchDOMProp` 发现输入框 DOM 值（已输入但未 `change`）与绑定值（旧值）不同，于是把输入框重置回旧值 → 表现为「打字被吞 / 内容改不动 / 文本框像没法聚焦输入」。
+- **修复**：文本类输入一律实时写 store（`@input`：标题、重要内容文本、关联名称/备注；细纲原本已是 `@input`）；`@change` 只做收尾（trim 与空值兜底：标题空→「未命名节点」、重要内容空→「未命名内容」、关联名称空→「未命名」）。
+- **关键词（拆分为数组）与标签**：输入过程中不能边解析边回填（会吞逗号、跳光标），改为组件内草稿 `kwDrafts` / `tagsDraftText` + 失焦/回车提交；切换节点、切换书、窗口 `beforeunload` 与卸载前调用 `commitAllDrafts()` 强制提交，不丢字。
+- `store.updateKeyPoint` 的 `text` 改为原样写入（实时输入允许空/半成品），规范化交给组件 change 收尾。
+- **同步加固（`store.applySerialized`）**：完全相同的远端广播直接跳过（`lastRemoteRaw`）；节点窗口是节点唯一编辑方，远端快照只追加本地不存在的节点；本地节点 `updatedAt` 领先、或远端仍带着本窗口已删除的节点（`locallyRemovedNodeIds` 墓碑）时自动 `persist(300)` 把本地版本写回，避免被主窗口滞后的旧快照覆盖/复活删除项。
+- **验证**：隔离目录 CDP **40/40**（标题/重要内容/关键词/标签/链接名称在主窗口广播后不丢并落盘；关键词半角逗号输入不被吞、失焦回填规范值并落盘 3 项；标签同理；拖拽各项）。IME 组合输入 **5/5**（`Input.imeSetComposition` 组合期间广播不打断、组合期间仍聚焦、上屏成功；标题与细纲均验证）。
+
+### 10.2 卡片拖拽拿起动画
+- 拖动超过阈值后，原卡片留在列表原位作为虚线占位（`.sn-card.dragging`），由 `.sn-drag-ghost` 浮层（fixed、`pointer-events:none`）跟随指针；内层 `.sn-drag-ghost-card` 以抓取点为 `transform-origin` 从 `scale(1)` 过渡到 `scale(.86) rotate(1.4deg)` + 大投影（两帧 rAF 后加 `.lifted` 触发过渡）。
+- 浮层位置用 `translate3d` 驱动（跟手阶段无过渡）；目标卡片插入指示条改为 3px + 光晕（`.drop-before/.drop-after`）。
+- 松手：先做 170ms 落位/回弹过渡（有效同卷目标 → 飞向目标卡片位置并缩回原尺寸；无目标或跨卷 → 回原位），过渡结束再执行 `moveStoryNode` 或弹出跨卷确认；`pointercancel` 与窗口外松手（`setPointerCapture`）回弹且不产生移动。
+- 判定延后到落位动画结束，拖拽中不提前改列表；`prefers-reduced-motion` 下禁用过渡并减小缩放。
+- **验证**：隔离目录 CDP 覆盖 幽灵出现 / `lifted` / 原卡片占位 / 跟随坐标 / 插入指示 / 落位 `settling` / 消失 / 同卷换序落盘 / 跨卷取消与确认 / 空白回弹 / 原地点击不出现幽灵；截图核对缩小、倾斜与投影效果。
+
+### 10.3 验证汇总
+- `npm test`（core）**66/66**；`vue-tsc` 0 错；`electron-vite build` 通过；隔离目录 CDP **40/40** + IME **5/5**。真实 `apps/desktop/drafts/autosave.json` 未被测试数据改写（2 个节点、内容原样）。

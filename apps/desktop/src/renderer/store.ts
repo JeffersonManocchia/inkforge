@@ -121,6 +121,11 @@ function todayKey(): string {
 const isStoryNodesWindow =
   typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('win') === 'storynodes'
 
+/** 本窗口刚删除的节点 id：远端旧快照广播回来时不再复活。 */
+const locallyRemovedNodeIds = new Set<string>()
+/** 上一次已应用的远端广播原文，完全相同的重复广播直接忽略。 */
+let lastRemoteRaw = ''
+
 export const useStore = defineStore('inkforge', () => {
   const books = ref<Book[]>([])
   const characters = ref<Character[]>([])
@@ -947,6 +952,7 @@ export const useStore = defineStore('inkforge', () => {
   }
 
   function removeStoryNode(id: string) {
+    if (isStoryNodesWindow) locallyRemovedNodeIds.add(id)
     storyNodes.value = storyNodes.value.filter((n) => n.id !== id)
     persist(180)
   }
@@ -1083,7 +1089,8 @@ export const useStore = defineStore('inkforge', () => {
     const n = storyNodes.value.find((x) => x.id === nodeId)
     const kp = n?.keyPoints.find((k) => k.id === kpId)
     if (!n || !kp) return
-    if (patch.text !== undefined) kp.text = patch.text.trim() || kp.text
+    // 文本由编辑方实时写入（允许输入过程中的空/半成品），收尾规范化（trim/空值兜底）放在组件 change 事件
+    if (patch.text !== undefined) kp.text = patch.text
     if (patch.keywords !== undefined) {
       const kws = patch.keywords.map((k) => k.trim()).filter(Boolean)
       if (kws.length) kp.keywords = kws
@@ -1349,6 +1356,7 @@ export const useStore = defineStore('inkforge', () => {
    */
   function applySerialized(raw: string, opts?: { remote?: boolean }): void {
     try {
+      if (opts?.remote && raw === lastRemoteRaw) return
       const d = JSON.parse(raw) as ProjectData
       // 若本窗口当前章节存在比远端更新的未落盘修改，合并时保留本地正文，避免多窗口并发覆盖正在输入的内容
       const local = currentChapter.value
@@ -1393,8 +1401,22 @@ export const useStore = defineStore('inkforge', () => {
         // 只合并其它窗口新建的节点（例如大纲窗口「转为小说节点」）。
         const localIds = new Set(storyNodes.value.map((n) => n.id))
         for (const n of incomingNodes) {
-          if (!localIds.has(n.id)) storyNodes.value.push(n)
+          if (locallyRemovedNodeIds.has(n.id)) continue
+          if (!localIds.has(n.id)) {
+            storyNodes.value.push(n)
+            localIds.add(n.id)
+          }
         }
+        // 本地有比远端快照更新的节点（或远端暂缺本地新节点）时，安排一次写盘把本地版本写回，
+        // 避免主窗口随后保存的旧快照把磁盘与主窗口内存里的节点改回旧值。
+        const remoteById = new Map(incomingNodes.map((n) => [n.id, n]))
+        const localAhead = storyNodes.value.some((n) => {
+          const r = remoteById.get(n.id)
+          return !r || (n.updatedAt || 0) > (r.updatedAt || 0)
+        })
+        // 远端快照里还带着本窗口已删除的节点（旧快照）时也要写回，避免删除被覆盖
+        const remoteHasRemoved = incomingNodes.some((n) => locallyRemovedNodeIds.has(n.id))
+        if (localAhead || remoteHasRemoved) persist(300)
       } else {
         storyNodes.value = incomingNodes
       }
@@ -1405,6 +1427,7 @@ export const useStore = defineStore('inkforge', () => {
         currentBookId.value = d.currentBookId
       }
       if (d.currentChapterId) currentChapterId.value = d.currentChapterId
+      if (opts?.remote) lastRemoteRaw = raw
       if (localSnap) {
         for (const b of books.value) {
           for (const v of b.volumes) {

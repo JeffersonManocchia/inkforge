@@ -52,9 +52,9 @@
             :class="{
               active: n.id === selectedId,
               done: progressOf(n).completed,
-              dragging: dragCard.active && dragCard.id === n.id,
-              'drop-before': dragCard.active && dragCard.overId === n.id && dragCard.pos === 'before',
-              'drop-after': dragCard.active && dragCard.overId === n.id && dragCard.pos === 'after',
+              dragging: dragCard.id === n.id && (dragCard.active || dragCard.settling),
+              'drop-before': dragCard.overId === n.id && dragCard.pos === 'before' && (dragCard.active || dragCard.settling),
+              'drop-after': dragCard.overId === n.id && dragCard.pos === 'after' && (dragCard.active || dragCard.settling),
             }"
             :data-node-id="n.id"
             @click="onCardClick(n)"
@@ -92,7 +92,8 @@
             class="sn-title-input"
             placeholder="节点标题（如：退婚与觉醒）"
             :value="current.title"
-            @change="onTitle"
+            @input="onTitleInput"
+            @change="onTitleCommit"
           />
           <button
             class="btn sm"
@@ -118,9 +119,11 @@
           <div class="field">
             <label>标签（逗号分隔）</label>
             <input
-              :value="(current.tags || []).join('，')"
+              :value="tagsDraft()"
+              data-role="node-tags"
               placeholder="高潮，感情线，转折"
-              @change="onTags"
+              @input="onTagsInput"
+              @change="onTagsCommit"
             />
           </div>
         </div>
@@ -202,13 +205,16 @@
                   class="mini-input sn-kp-text"
                   :value="kp.text"
                   placeholder="重要内容，如：退婚"
-                  @change="onKpText(kp, $event)"
+                  @input="onKpTextInput(kp, $event)"
+                  @change="onKpTextCommit(kp, $event)"
                 />
                 <input
                   class="mini-input sn-kp-kw"
-                  :value="(kp.keywords || []).join('，')"
+                  :value="kwDraft(kp)"
+                  data-role="kp-keywords"
                   placeholder="检测关键词（逗号分隔，留空自动从内容切分）"
-                  @change="onKpKeywords(kp, $event)"
+                  @input="onKwInput(kp, $event)"
+                  @change="onKwCommit(kp, $event)"
                 />
               </div>
               <button class="btn sm" title="删除这项重要内容" @click="confirmRemoveKp(kp)">×</button>
@@ -341,14 +347,16 @@
                 style="width: 116px"
                 :value="l.name"
                 placeholder="名称"
-                @change="onLinkField(l, 'name', $event)"
+                @input="onLinkField(l, 'name', $event)"
+                @change="onLinkFieldCommit(l, 'name', $event)"
               />
               <input
                 class="mini-input"
                 style="flex: 1; min-width: 100px"
                 :value="l.note || ''"
                 placeholder="备注（可选）"
-                @change="onLinkField(l, 'note', $event)"
+                @input="onLinkField(l, 'note', $event)"
+                @change="onLinkFieldCommit(l, 'note', $event)"
               />
               <label v-if="l.kind === 'foreshadow'" class="row hint" style="gap: 3px; white-space: nowrap">
                 <input type="checkbox" :checked="!!l.resolved" @change="toggleLinkResolved(l, $event)" /> 已回收
@@ -386,6 +394,32 @@
         左侧选择一个节点查看/编辑，或点击「+ 新节点」开始拆分细纲。
       </div>
     </section>
+
+    <!-- 拖拽跟随浮层：按住卡片拖动时卡片缩小、跟随鼠标，松手后落位/回弹 -->
+    <div
+      v-if="dragGhostNode && (dragCard.active || dragCard.settling)"
+      class="sn-drag-ghost"
+      :class="{ settling: dragCard.settling }"
+      :style="dragGhostStyle"
+      data-role="drag-ghost"
+      aria-hidden="true"
+    >
+      <div class="sn-drag-ghost-card" :class="{ lifted: dragCard.lifted }" :style="dragGhostInnerStyle">
+        <div class="row">
+          <span class="sn-dot" :class="statusOf(dragGhostNode)"></span>
+          <b class="sn-card-title">{{ dragGhostNode.title || '未命名节点' }}</b>
+          <div class="spacer" style="flex: 1"></div>
+          <span class="sn-badge">{{ cardBadge(dragGhostNode) }}</span>
+        </div>
+        <div class="sn-excerpt">{{ excerpt(dragGhostNode.summary) || '（尚无细纲）' }}</div>
+        <div class="sn-card-progress"><i :style="{ width: progressOf(dragGhostNode).pct + '%' }"></i></div>
+        <div class="row wrap sn-meta">
+          <span class="hint">{{ statusLabel(statusOf(dragGhostNode)) }}</span>
+          <span v-if="dragGhostNode.dueDate" class="hint">预计 {{ dragGhostNode.dueDate }}</span>
+          <span v-if="dragGhostNode.writingMs" class="hint">已写 {{ fmtMs(dragGhostNode.writingMs) }}</span>
+        </div>
+      </div>
+    </div>
 
     <div v-if="pendingMove" class="modal-mask sn-move-mask" @click.self="pendingMove = null">
       <div class="modal sn-move-confirm" data-role="move-confirm">
@@ -644,10 +678,20 @@ function confirmRemove() {
   store.removeStoryNode(n.id)
 }
 
-function onTitle(e: Event) {
+// 文本类输入统一「实时写入 store」：主窗口保存广播回来会触发重渲染，
+// 若等 @change 才写，Vue 会用旧值覆盖输入框里尚未提交的文字（表现为打不上字/内容被弹回）。
+function onTitleInput(e: Event) {
   const n = current.value
   if (!n) return
-  store.updateStoryNode(n.id, { title: (e.target as HTMLInputElement).value.trim() || '未命名节点' })
+  store.updateStoryNode(n.id, { title: (e.target as HTMLInputElement).value })
+}
+function onTitleCommit(e: Event) {
+  const n = current.value
+  if (!n) return
+  const el = e.target as HTMLInputElement
+  const v = el.value.trim() || '未命名节点'
+  if (v !== n.title) store.updateStoryNode(n.id, { title: v })
+  el.value = v
 }
 function onVolume(e: Event) {
   const n = current.value
@@ -705,15 +749,73 @@ function unlinkChapter(chapterId: string) {
   if (!n) return
   setChapterIds((n.chapterIds ?? []).filter((id) => id !== chapterId))
 }
-function onTags(e: Event) {
+// 关键词 / 标签需要按分隔符拆成数组，输入过程中不能一边解析一边回填（会吞掉逗号、跳光标），
+// 因此用本地草稿承接输入，失焦/回车时提交；切换节点、关闭窗口前也强制提交。
+const kwDrafts = reactive<Record<string, string>>({})
+const tagsDraftText = ref<string | null>(null)
+
+function kwDraft(kp: StoryNodeKeyPoint): string {
+  return kp.id in kwDrafts ? kwDrafts[kp.id] : (kp.keywords || []).join('，')
+}
+function onKwInput(kp: StoryNodeKeyPoint, e: Event) {
+  kwDrafts[kp.id] = (e.target as HTMLInputElement).value
+}
+function commitKw(nodeId: string, kpId: string, raw: string) {
+  const keywords = raw
+    .split(/[,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  store.updateKeyPoint(nodeId, kpId, { keywords })
+  detect.value = null
+  resetAiEval()
+}
+function onKwCommit(kp: StoryNodeKeyPoint, e: Event) {
   const n = current.value
   if (!n) return
-  const raw = (e.target as HTMLInputElement).value
+  const raw = kwDrafts[kp.id] ?? (e.target as HTMLInputElement).value
+  delete kwDrafts[kp.id]
+  commitKw(n.id, kp.id, raw)
+}
+function tagsDraft(): string {
+  return tagsDraftText.value ?? (current.value?.tags || []).join('，')
+}
+function onTagsInput(e: Event) {
+  tagsDraftText.value = (e.target as HTMLInputElement).value
+}
+function commitTags(nodeId: string, raw: string) {
   const tags = raw
     .split(/[,，、;；]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-  store.updateStoryNode(n.id, { tags })
+  store.updateStoryNode(nodeId, { tags })
+}
+function onTagsCommit(e: Event) {
+  const n = current.value
+  if (!n) return
+  const raw = tagsDraftText.value ?? (e.target as HTMLInputElement).value
+  tagsDraftText.value = null
+  commitTags(n.id, raw)
+}
+/** 强制提交所有未失焦的草稿（切换节点 / 关闭窗口前），避免丢字。 */
+function commitAllDrafts(nodeId?: string) {
+  for (const [kpId, raw] of Object.entries(kwDrafts)) {
+    for (const node of nodes.value) {
+      if (node.keyPoints.some((k) => k.id === kpId)) {
+        commitKw(node.id, kpId, raw)
+        break
+      }
+    }
+    delete kwDrafts[kpId]
+  }
+  if (tagsDraftText.value !== null) {
+    const id = nodeId || current.value?.id
+    if (id) commitTags(id, tagsDraftText.value)
+    tagsDraftText.value = null
+  }
+}
+function clearDrafts() {
+  for (const key of Object.keys(kwDrafts)) delete kwDrafts[key]
+  tagsDraftText.value = null
 }
 
 // ---- 重要内容清单 ----
@@ -740,24 +842,21 @@ function onToggleKp(kp: StoryNodeKeyPoint, e: Event) {
   if (!n) return
   store.updateKeyPoint(n.id, kp.id, { done: (e.target as HTMLInputElement).checked })
 }
-function onKpText(kp: StoryNodeKeyPoint, e: Event) {
+function onKpTextInput(kp: StoryNodeKeyPoint, e: Event) {
   const n = current.value
   if (!n) return
-  const v = (e.target as HTMLInputElement).value.trim()
-  if (!v) return
-  store.updateKeyPoint(n.id, kp.id, { text: v })
+  // 实时写入（允许输入中途的临时空值），失焦时再由 onKpTextCommit 规范化
+  store.updateKeyPoint(n.id, kp.id, { text: (e.target as HTMLInputElement).value })
   detect.value = null
   resetAiEval()
 }
-function onKpKeywords(kp: StoryNodeKeyPoint, e: Event) {
+function onKpTextCommit(kp: StoryNodeKeyPoint, e: Event) {
   const n = current.value
   if (!n) return
-  const raw = (e.target as HTMLInputElement).value
-  const keywords = raw
-    .split(/[,，、;；]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-  store.updateKeyPoint(n.id, kp.id, { keywords })
+  const el = e.target as HTMLInputElement
+  const v = el.value.trim() || '未命名内容'
+  if (v !== kp.text) store.updateKeyPoint(n.id, kp.id, { text: v })
+  el.value = v
   detect.value = null
   resetAiEval()
 }
@@ -942,10 +1041,20 @@ function onLinkField(l: StoryNodeLink, field: 'kind' | 'name' | 'note', e: Event
   if (!n) return
   const v = (e.target as HTMLInputElement | HTMLSelectElement).value
   if (field === 'kind') store.updateNodeLink(n.id, l.id, { kind: v as StoryNodeLinkKind })
-  else if (field === 'name') {
-    if (!v.trim()) return
-    store.updateNodeLink(n.id, l.id, { name: v.trim() })
-  } else store.updateNodeLink(n.id, l.id, { note: v })
+  else if (field === 'name') store.updateNodeLink(n.id, l.id, { name: v })
+  else store.updateNodeLink(n.id, l.id, { note: v })
+}
+function onLinkFieldCommit(l: StoryNodeLink, field: 'name' | 'note', e: Event) {
+  const n = current.value
+  if (!n) return
+  const el = e.target as HTMLInputElement
+  if (field === 'name') {
+    const v = el.value.trim() || '未命名'
+    if (v !== l.name) store.updateNodeLink(n.id, l.id, { name: v })
+    el.value = v
+  } else if (el.value !== (l.note || '')) {
+    store.updateNodeLink(n.id, l.id, { note: el.value })
+  }
 }
 function toggleLinkResolved(l: StoryNodeLink, e: Event) {
   const n = current.value
@@ -1022,7 +1131,7 @@ function convertToOutline() {
   }
 }
 
-// ---- 节点卡片拖拽排序（同卷直接重排；跨卷弹出二次确认） ----
+// ---- 节点卡片拖拽排序（拿起浮层动画；同卷直接重排，跨卷二次确认） ----
 interface PendingMove {
   dragId: string
   targetId: string
@@ -1032,15 +1141,85 @@ interface PendingMove {
   to: string
 }
 const pendingMove = ref<PendingMove | null>(null)
-const dragCard = reactive<{
+interface DragState {
   id: string
+  /** 已超过拖动阈值，进入拖拽（浮层跟随指针） */
   active: boolean
+  /** 松手后的落位 / 回弹动画中 */
+  settling: boolean
+  pointerId: number
   startX: number
   startY: number
+  curX: number
+  curY: number
+  /** 按下时指针相对卡片左上角的偏移（浮层跟手用） */
+  grabX: number
+  grabY: number
+  originLeft: number
+  originTop: number
+  width: number
+  height: number
+  /** 抬起态（缩小 + 倾斜 + 阴影），下一帧加上以触发过渡 */
+  lifted: boolean
   overId: string
   pos: 'before' | 'after'
-}>({ id: '', active: false, startX: 0, startY: 0, overId: '', pos: 'before' })
+  settleLeft: number
+  settleTop: number
+}
+function emptyDragState(): DragState {
+  return {
+    id: '',
+    active: false,
+    settling: false,
+    pointerId: -1,
+    startX: 0,
+    startY: 0,
+    curX: 0,
+    curY: 0,
+    grabX: 0,
+    grabY: 0,
+    originLeft: 0,
+    originTop: 0,
+    width: 0,
+    height: 0,
+    lifted: false,
+    overId: '',
+    pos: 'before',
+    settleLeft: 0,
+    settleTop: 0,
+  }
+}
+const dragCard = reactive<DragState>(emptyDragState())
+const DRAG_THRESHOLD = 5
+/** 松手后落位/回弹动画时长（须与 styles.css 中 .sn-drag-ghost 的 transition 一致） */
+const SETTLE_MS = 170
 let suppressCardClickUntil = 0
+let settleTimer: ReturnType<typeof setTimeout> | undefined
+
+const dragGhostNode = computed(() => (dragCard.id ? nodes.value.find((n) => n.id === dragCard.id) ?? null : null))
+/** 浮层外框：fixed 定位，位置用 transform 驱动（跟手阶段无过渡，落位阶段由 CSS 过渡） */
+const dragGhostStyle = computed(() => {
+  const left = dragCard.settling ? dragCard.settleLeft : dragCard.curX - dragCard.grabX
+  const top = dragCard.settling ? dragCard.settleTop : dragCard.curY - dragCard.grabY
+  return {
+    width: `${dragCard.width}px`,
+    height: `${dragCard.height}px`,
+    transform: `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`,
+  }
+})
+/** 内层卡片以抓取点为原点缩放，指下位置保持不动，更像真的把卡片拿起来 */
+const dragGhostInnerStyle = computed(() => ({
+  transformOrigin: `${Math.round(dragCard.grabX)}px ${Math.round(dragCard.grabY)}px`,
+}))
+
+function resetDragState() {
+  if (settleTimer) {
+    clearTimeout(settleTimer)
+    settleTimer = undefined
+  }
+  Object.assign(dragCard, emptyDragState())
+  document.body.classList.remove('sn-dragging')
+}
 
 function onCardClick(n: StoryNode) {
   if (Date.now() < suppressCardClickUntil) return
@@ -1048,12 +1227,29 @@ function onCardClick(n: StoryNode) {
 }
 function onCardPointerDown(e: PointerEvent, n: StoryNode) {
   if (e.button !== 0) return
-  dragCard.id = n.id
-  dragCard.active = false
-  dragCard.startX = e.clientX
-  dragCard.startY = e.clientY
-  dragCard.overId = ''
-  dragCard.pos = 'before'
+  if (dragCard.settling) return
+  const card = e.currentTarget as HTMLElement
+  const rect = card.getBoundingClientRect()
+  Object.assign(dragCard, emptyDragState(), {
+    id: n.id,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    curX: e.clientX,
+    curY: e.clientY,
+    grabX: e.clientX - rect.left,
+    grabY: e.clientY - rect.top,
+    originLeft: rect.left,
+    originTop: rect.top,
+    width: rect.width,
+    height: rect.height,
+  })
+  // 指针捕获：拖出窗口外松手也能收到 pointerup，避免拖拽状态残留
+  try {
+    card.setPointerCapture(e.pointerId)
+  } catch {
+    /* 个别环境不支持捕获时退回全局监听 */
+  }
 }
 function findCardAt(x: number, y: number): { id: string; rect: DOMRect } | null {
   const el = document.elementFromPoint(x, y) as HTMLElement | null
@@ -1063,11 +1259,26 @@ function findCardAt(x: number, y: number): { id: string; rect: DOMRect } | null 
   if (!id) return null
   return { id, rect: card.getBoundingClientRect() }
 }
+function cardRectById(id: string): DOMRect | null {
+  const el = document.querySelector<HTMLElement>(`.sn-card[data-node-id="${id}"]`)
+  return el ? el.getBoundingClientRect() : null
+}
 function onCardPointerMove(e: PointerEvent) {
-  if (!dragCard.id) return
+  if (!dragCard.id || dragCard.settling) return
+  if (dragCard.pointerId >= 0 && e.pointerId !== dragCard.pointerId) return
+  dragCard.curX = e.clientX
+  dragCard.curY = e.clientY
   if (!dragCard.active) {
-    if (Math.hypot(e.clientX - dragCard.startX, e.clientY - dragCard.startY) < 5) return
+    if (Math.hypot(e.clientX - dragCard.startX, e.clientY - dragCard.startY) < DRAG_THRESHOLD) return
     dragCard.active = true
+    suppressCardClickUntil = Number.MAX_SAFE_INTEGER
+    document.body.classList.add('sn-dragging')
+    // 两帧后再加抬起态，确保过渡从原尺寸开始（直接加上不会触发 CSS 过渡）
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (dragCard.active) dragCard.lifted = true
+      })
+    })
   }
   const hit = findCardAt(e.clientX, e.clientY)
   if (!hit || hit.id === dragCard.id) {
@@ -1077,35 +1288,66 @@ function onCardPointerMove(e: PointerEvent) {
   dragCard.overId = hit.id
   dragCard.pos = e.clientY < hit.rect.top + hit.rect.height / 2 ? 'before' : 'after'
 }
-function onCardPointerUp() {
-  if (!dragCard.id) return
+function volTitleOf(n: StoryNode): string {
+  return volumes.value.find((v) => v.id === n.volumeId)?.title || '未分卷'
+}
+function onCardPointerUp(e?: PointerEvent) {
+  if (!dragCard.id || dragCard.settling) return
+  if (e && dragCard.pointerId >= 0 && e.pointerId !== dragCard.pointerId) return
+  if (e && e.type === 'pointercancel') {
+    if (dragCard.active) suppressCardClickUntil = Date.now() + 350
+    resetDragState()
+    return
+  }
   const wasActive = dragCard.active
   const dragId = dragCard.id
   const overId = dragCard.overId
   const pos = dragCard.pos
-  dragCard.id = ''
-  dragCard.active = false
-  dragCard.overId = ''
-  if (!wasActive) return
-  suppressCardClickUntil = Date.now() + 350
-  if (!overId || overId === dragId) return
-  const drag = nodes.value.find((n) => n.id === dragId)
-  const target = nodes.value.find((n) => n.id === overId)
-  if (!drag || !target) return
-  const volKey = (n: StoryNode) => (n.volumeId && volumes.value.some((v) => v.id === n.volumeId) ? n.volumeId : '')
-  const volTitle = (vid: string) => volumes.value.find((v) => v.id === vid)?.title || '未分卷'
-  if (volKey(drag) !== volKey(target)) {
-    pendingMove.value = {
-      dragId,
-      targetId: overId,
-      pos,
-      title: drag.title || '未命名节点',
-      from: volTitle(volKey(drag)),
-      to: volTitle(volKey(target)),
-    }
+  if (!wasActive) {
+    resetDragState()
     return
   }
-  if (store.moveStoryNode(dragId, overId, pos)) say('已调整节点顺序')
+  document.body.classList.remove('sn-dragging')
+  suppressCardClickUntil = Date.now() + 350
+  const drag = nodes.value.find((n) => n.id === dragId)
+  const target = overId ? nodes.value.find((n) => n.id === overId) : null
+  const valid = !!drag && !!target && overId !== dragId
+  const volKey = (n: StoryNode) => (n.volumeId && volumes.value.some((v) => v.id === n.volumeId) ? n.volumeId : '')
+  const crossVol = valid && drag && target ? volKey(drag) !== volKey(target) : false
+  // 松手先做落位/回弹动画：有效同卷目标 → 飞向目标卡片位置；否则回原位（跨卷回原位后弹确认）
+  if (valid && target && !crossVol) {
+    const rect = cardRectById(overId)
+    if (rect) {
+      dragCard.settleLeft = rect.left
+      dragCard.settleTop = pos === 'before' ? rect.top : rect.bottom - dragCard.height
+    } else {
+      dragCard.settleLeft = dragCard.originLeft
+      dragCard.settleTop = dragCard.originTop
+    }
+  } else {
+    dragCard.settleLeft = dragCard.originLeft
+    dragCard.settleTop = dragCard.originTop
+  }
+  dragCard.active = false
+  dragCard.lifted = false
+  dragCard.settling = true
+  settleTimer = setTimeout(() => {
+    settleTimer = undefined
+    resetDragState()
+    if (!valid || !drag || !target) return
+    if (crossVol) {
+      pendingMove.value = {
+        dragId,
+        targetId: overId,
+        pos,
+        title: drag.title || '未命名节点',
+        from: volTitleOf(drag),
+        to: volTitleOf(target),
+      }
+      return
+    }
+    if (store.moveStoryNode(dragId, overId, pos)) say('已调整节点顺序')
+  }, SETTLE_MS)
 }
 function confirmMove() {
   const m = pendingMove.value
@@ -1123,7 +1365,9 @@ function syncSelection() {
     selectedId.value = list[0]?.id ?? ''
   }
 }
-watch(selectedId, () => {
+watch(selectedId, (id, oldId) => {
+  if (oldId && oldId !== id) commitAllDrafts(oldId)
+  clearDrafts()
   flushTimer()
   detect.value = null
   resetAiEval()
@@ -1131,6 +1375,9 @@ watch(selectedId, () => {
 watch(
   () => store.currentBookId,
   () => {
+    commitAllDrafts()
+    clearDrafts()
+    resetDragState()
     selectedId.value = ''
     pendingMove.value = null
     syncSelection()
@@ -1160,6 +1407,7 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 function beforeUnloadFlush() {
+  commitAllDrafts()
   flushTimer()
   // flushTimer 内的计时累计走防抖写入，这里立刻同步落盘一次，避免关闭窗口丢失最后一段时长/删除操作
   store.flushPersistSync()
@@ -1183,6 +1431,8 @@ onMounted(() => {
   }, 1000)
 })
 onUnmounted(() => {
+  commitAllDrafts()
+  resetDragState()
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('pointermove', onCardPointerMove)
   window.removeEventListener('pointerup', onCardPointerUp)

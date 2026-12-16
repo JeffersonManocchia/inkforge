@@ -1140,14 +1140,44 @@ body.is-resizing { user-select: none !important; }
 .sn-export-row .hint { font-size: 10.5px; line-height: 1.4; flex: 1; min-width: 96px; }
 .sn-drag-hint { font-size: 10.5px; line-height: 1.5; margin-bottom: 8px; }
 .sn-card { position: relative; user-select: none; touch-action: none; }
-.sn-card.dragging { opacity: .45; cursor: grabbing; }
+/* 拖拽中原卡片留作占位（虚线框），实际跟手的是 .sn-drag-ghost 浮层 */
+.sn-card.dragging {
+  opacity: .38; border-style: dashed; border-color: var(--accent);
+  background: transparent; cursor: grabbing;
+}
 .sn-card.drop-before::before,
 .sn-card.drop-after::after {
-  content: ''; position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px;
-  background: var(--accent); pointer-events: none;
+  content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: 3px;
+  background: var(--accent); pointer-events: none; z-index: 2;
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 10px var(--accent);
 }
-.sn-card.drop-before::before { top: -5px; }
-.sn-card.drop-after::after { bottom: -5px; }
+.sn-card.drop-before::before { top: -6px; }
+.sn-card.drop-after::after { bottom: -6px; }
+body.sn-dragging { cursor: grabbing; user-select: none; }
+/* 拖拽浮层：拿起（缩小 / 微倾 / 投影）→ 跟随指针 → 松手落位或回弹 */
+.sn-drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 900; pointer-events: none;
+  will-change: transform;
+}
+.sn-drag-ghost.settling { transition: transform 170ms cubic-bezier(.22, .75, .25, 1); }
+.sn-drag-ghost-card {
+  height: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px;
+  padding: 8px 9px; border: 1px solid var(--accent); border-radius: 8px;
+  background: var(--panel-2); cursor: grabbing;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, .08);
+  transform: scale(1);
+  transition: transform 170ms cubic-bezier(.2, .8, .2, 1), box-shadow 170ms ease;
+}
+.sn-drag-ghost-card.lifted {
+  transform: scale(.86) rotate(1.4deg);
+  background: var(--panel);
+  box-shadow: 0 18px 36px rgba(0, 0, 0, .26), 0 5px 12px rgba(0, 0, 0, .14);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sn-drag-ghost.settling,
+  .sn-drag-ghost-card { transition: none; }
+  .sn-drag-ghost-card.lifted { transform: scale(.94); }
+}
 .sn-move-confirm { width: 470px; }
 .sn-move-text { margin-top: 8px; line-height: 1.85; font-size: 12.5px; }
 .ol-convert-msg {

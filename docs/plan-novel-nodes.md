@@ -111,3 +111,15 @@ export interface StoryNode {
 ### 7.4 验证
 - core 54/54（新增 `nodeEval` / `chapterNumber` 等）；`vue-tsc` 0 错；`electron-vite build` 通过。
 - 隔离目录 + 本地 mock CDP 82/82：60 章上限拒绝第 61 章、8 章 2 批、伪造证据无效、跨批合并、采纳 3/4、落盘多选与完成度、内联改名、编号设置与新建卷/章、整章/选区润色与副本/时光机、AI 取名同数量不重复、免费标注与默认服务切换、Key 不落草稿。
+
+## 8. 第 10 轮修复（2026-12-16）：内联重命名无法改单字 + 新建卷/章命名弹窗
+
+- **重命名 bug**：`bindRenameInput` 是函数 ref，每次重新渲染（每次按键）都会被再次调用并执行 `focus()+select()`，导致每个字输入后又被全选、无法改单字。改为 ref 回调只记录元素，聚焦只在打开重命名时执行一次，并把光标放到末尾（不默认全选）；覆盖章节名、卷名、✎ 按钮与双击两种入口。
+- **新建命名弹窗**：`onAddVolume` / `onAddChapter` / 顶部 `+章` 不再直接创建，先弹出统一命名弹窗：只填「卷名 / 章节名」（可留空），系统按 `第N卷 ${卷名}` 或 `formatChapterTitle(序号, 编号风格) + ' ' + 章节名` 自动拼接并实时预览；Enter 创建、Esc/取消 不创建；连续空格归一为单个空格。store `addVolume(suffix?)` / `addChapter(volumeId, suffix?)` 新增可选后缀参数。
+- 验证：`vue-tsc` 0 错、构建通过；隔离目录 CDP 17/17（单字插入不重置选区、Enter 提交、Esc 取消、卷/章命名弹窗前缀与预览、留空默认名、顶部 +章、落盘标题与 `chapterNumberStyle`）。
+
+## 8. 第 10 轮修复（2026-12-16）：内联重命名无法改单字 + 新建卷/章命名弹窗
+
+- **重命名 bug**：`bindRenameInput` 是函数 ref，每次重新渲染（每次按键）都会被再次调用并执行 `focus()+select()`，导致每个字输入后又被全选、无法改单字。改为 ref 回调只记录元素，聚焦只在打开重命名时执行一次，并把光标放到末尾（不默认全选）；覆盖章节名、卷名、✎ 按钮与双击两种入口。
+- **新建命名弹窗**：`onAddVolume` / `onAddChapter` / 顶部 `+章` 不再直接创建，先弹出统一命名弹窗：只填「卷名 / 章节名」（可留空），系统按 `第N卷 ${卷名}` 或 `formatChapterTitle(序号, 编号风格) + ' ' + 章节名` 自动拼接并实时预览；Enter 创建、Esc/取消 不创建；连续空格归一为单个空格。store `addVolume(suffix?)` / `addChapter(volumeId, suffix?)` 新增可选后缀参数。
+- 验证：`vue-tsc` 0 错、构建通过；隔离目录 CDP 17/17（单字插入不重置选区、Enter 提交、Esc 取消、卷/章命名弹窗前缀与预览、留空默认名、顶部 +章、落盘标题与 `chapterNumberStyle`）。

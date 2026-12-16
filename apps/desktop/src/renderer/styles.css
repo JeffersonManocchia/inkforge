@@ -1024,3 +1024,14 @@ body.is-resizing { user-select: none !important; }
 .ai-name-card { border-color: var(--accent); }
 .name-ai-error { margin-bottom: 8px; }
 .name-ai-loading { padding: 12px; border: 1px dashed var(--border); border-radius: 8px; }
+
+/* ---- 新建卷/章节命名弹窗 ---- */
+.name-dialog-row { display: flex; align-items: center; gap: 6px; }
+.name-dialog-prefix {
+  flex: 0 0 auto; padding: 4px 8px; border-radius: 5px; font-size: 12.5px; white-space: nowrap;
+  background: var(--accent-soft); color: var(--accent); border: 1px solid transparent;
+}
+.name-dialog-suffix { flex: 1; min-width: 0; height: 28px; padding: 3px 8px; font-size: 12.5px; }
+.name-dialog-preview { margin-top: 8px; }
+.name-dialog-preview b { color: var(--text); font-weight: 600; }
+.name-dialog-tip { margin-top: 4px; line-height: 1.65; }

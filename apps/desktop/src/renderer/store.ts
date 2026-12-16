@@ -322,11 +322,12 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
-  function addVolume() {
+  function addVolume(suffix?: string) {
     if (!currentBook.value) return
     const order = currentBook.value.volumes.length
+    const tail = (suffix || '').trim().replace(/\s+/g, ' ')
     currentBook.value.volumes.push(
-      makeVolume(`第${order + 1}卷`, currentBook.value.id, order, chapterNumberStyle.value)
+      makeVolume(`第${order + 1}卷${tail ? ` ${tail}` : ''}`, currentBook.value.id, order, chapterNumberStyle.value)
     )
     persist()
   }
@@ -344,10 +345,12 @@ export const useStore = defineStore('inkforge', () => {
     persist()
   }
 
-  function addChapter(volumeId: string) {
+  function addChapter(volumeId: string, suffix?: string) {
     const v = currentBook.value?.volumes.find((x) => x.id === volumeId)
     if (!v) return
-    const c = makeChapter(formatChapterTitle(v.chapters.length + 1, chapterNumberStyle.value), volumeId, v.chapters.length)
+    const tail = (suffix || '').trim().replace(/\s+/g, ' ')
+    const title = `${formatChapterTitle(v.chapters.length + 1, chapterNumberStyle.value)}${tail ? ` ${tail}` : ''}`
+    const c = makeChapter(title, volumeId, v.chapters.length)
     v.chapters.push(c)
     currentChapterId.value = c.id
     persist()

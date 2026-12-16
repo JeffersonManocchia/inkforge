@@ -613,6 +613,38 @@
       </div>
     </div>
 
+    <!-- 新建卷 / 章节命名弹窗：只需填写名称，自动拼在「第一卷 / 第1章」后 -->
+    <div v-if="nameDialog" class="modal-mask" @click.self="cancelNameDialog">
+      <div class="modal" style="width: 430px" data-role="name-dialog">
+        <h3>{{ nameDialog.kind === 'volume' ? '新建卷' : '新建章节' }}</h3>
+        <div class="field">
+          <label>{{ nameDialog.kind === 'volume' ? '卷名（可选）' : '章节名（可选）' }}</label>
+          <div class="name-dialog-row">
+            <span class="name-dialog-prefix" data-role="name-dialog-prefix">{{ nameDialog.prefix }}</span>
+            <input
+              ref="nameDialogInput"
+              v-model="nameDialogSuffix"
+              class="mini-input name-dialog-suffix"
+              :maxlength="nameDialog.kind === 'volume' ? 40 : 60"
+              :placeholder="nameDialog.kind === 'volume' ? '如：初入江湖' : '如：退婚'"
+              data-field="name-dialog-input"
+              aria-label="卷名或章节名"
+              @keydown.enter.prevent="confirmNameDialog"
+              @keydown.esc.prevent="cancelNameDialog"
+            />
+          </div>
+          <div class="hint name-dialog-preview">预览：<b data-role="name-dialog-preview">{{ nameDialogPreview }}</b></div>
+          <div class="hint name-dialog-tip">
+            只填卷名 / 章节名即可，系统自动拼在「{{ nameDialog.prefix }}」后面并用空格隔开；留空则直接使用「{{ nameDialog.prefix }}」。
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" data-action="name-dialog-cancel" @click="cancelNameDialog">取消</button>
+          <button class="btn primary" data-action="name-dialog-confirm" @click="confirmNameDialog">创建</button>
+        </div>
+      </div>
+    </div>
+
     <!-- AI 润色对照确认 -->
     <PolishDialog
       v-if="polishOpen"
@@ -885,31 +917,31 @@ function saveSettings() {
 const renameTarget = ref<{ kind: 'chapter' | 'volume'; id: string } | null>(null)
 const renameDraft = ref('')
 let renameInput: HTMLInputElement | null = null
+// 注意：函数 ref 在每次重新渲染（每次按键）都会再次调用，不能在 ref 回调里 focus/select，
+// 否则输入一个字后就会被重新全选，导致无法修改单个字。这里只记录元素，聚焦只在打开重命名时做一次。
 function bindRenameInput(el: unknown) {
-  if (el instanceof HTMLInputElement) {
-    renameInput = el
-    void nextTick(() => {
-      el.focus()
-      el.select()
-    })
-  }
+  if (el instanceof HTMLInputElement) renameInput = el
+}
+function focusRenameInput() {
+  void nextTick(() => {
+    const el = renameInput
+    if (!el) return
+    el.focus()
+    const end = el.value.length
+    // 只把光标放到末尾，不默认全选，方便直接修改某一个字
+    el.setSelectionRange(end, end)
+  })
 }
 function startRenameChapter(c: Chapter) {
   const c2 = store.findChapter(c.id) ?? c
   renameTarget.value = { kind: 'chapter', id: c.id }
   renameDraft.value = c2.title
-  void nextTick(() => {
-    renameInput?.focus()
-    renameInput?.select()
-  })
+  focusRenameInput()
 }
 function startRenameVolume(v: Volume) {
   renameTarget.value = { kind: 'volume', id: v.id }
   renameDraft.value = v.title
-  void nextTick(() => {
-    renameInput?.focus()
-    renameInput?.select()
-  })
+  focusRenameInput()
 }
 function cancelRename() {
   renameTarget.value = null
@@ -1102,13 +1134,52 @@ function onBookTitle(e: Event) {
   if (!store.currentBook) return
   store.updateBook(store.currentBook.id, { title: (e.target as HTMLInputElement).value.trim() || '未命名书籍' })
 }
+// ---- 新建卷 / 章节：先弹命名弹窗，只填名称，自动拼接在「第N卷 / 第N章」后面（空格隔开） ----
+const nameDialog = ref<{ kind: 'volume' | 'chapter'; volumeId?: string; prefix: string } | null>(null)
+const nameDialogSuffix = ref('')
+const nameDialogInput = ref<HTMLInputElement | null>(null)
+const nameDialogPreview = computed(() => {
+  const d = nameDialog.value
+  if (!d) return ''
+  const suffix = nameDialogSuffix.value.trim().replace(/\s+/g, ' ')
+  return suffix ? `${d.prefix} ${suffix}` : d.prefix
+})
+function openNameDialog(payload: { kind: 'volume' | 'chapter'; volumeId?: string; prefix: string }) {
+  nameDialog.value = payload
+  nameDialogSuffix.value = ''
+  void nextTick(() => {
+    nameDialogInput.value?.focus()
+  })
+}
+function cancelNameDialog() {
+  nameDialog.value = null
+  nameDialogSuffix.value = ''
+}
+function confirmNameDialog() {
+  const d = nameDialog.value
+  if (!d) return
+  const suffix = nameDialogSuffix.value.trim().replace(/\s+/g, ' ')
+  nameDialog.value = null
+  nameDialogSuffix.value = ''
+  if (d.kind === 'volume') {
+    store.addVolume(suffix || undefined)
+    return
+  }
+  if (!d.volumeId) return
+  collapsedVolumes[d.volumeId] = false
+  store.addChapter(d.volumeId, suffix || undefined)
+  void nextTick(() => richRef.value?.reload())
+}
 function onAddVolume() {
-  store.addVolume()
+  if (!store.currentBook) return
+  const prefix = `第${store.currentBook.volumes.length + 1}卷`
+  openNameDialog({ kind: 'volume', prefix })
 }
 function onAddChapter(volumeId: string) {
-  collapsedVolumes[volumeId] = false
-  store.addChapter(volumeId)
-  void nextTick(() => richRef.value?.reload())
+  const v = store.currentBook?.volumes.find((x) => x.id === volumeId)
+  if (!v) return
+  const prefix = formatChapterTitle(v.chapters.length + 1, store.chapterNumberStyle)
+  openNameDialog({ kind: 'chapter', volumeId, prefix })
 }
 function onAddChapterCurrent() {
   if (!store.currentBook) return

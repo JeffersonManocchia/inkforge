@@ -29,9 +29,10 @@
             <b :title="p.name">{{ p.name }}</b>
             <div style="flex: 1"></div>
             <span v-if="!p.builtin" class="ai-tag">自定义</span>
+            <span v-if="p.id === activeProviderId" class="ai-tag ok" title="当前默认 AI 服务（核对 / 润色 / 取名默认使用）">默认</span>
             <span v-if="!p.requiresKey" class="ai-tag">免 Key</span>
-            <span v-else-if="p.hasKey" class="ai-tag ok">已配置</span>
-            <span v-else class="ai-tag">未配置</span>
+            <span v-else-if="p.hasKey && p.id !== activeProviderId" class="ai-tag ok">已配置</span>
+            <span v-else-if="!p.hasKey" class="ai-tag">未配置</span>
           </div>
           <div class="ai-provider-quota">
             <template v-if="p.quota.supported">
@@ -111,12 +112,21 @@
           <div>
             <h2>
               {{ current.name }}
+              <span v-if="current.id === activeProviderId" class="ai-tag ok" data-role="active-tag">默认服务</span>
               <span class="ai-tag" :class="{ ok: current.quota.supported }">{{ current.quota.supported ? '余额可查' : '仅控制台查看' }}</span>
               <span v-if="!current.builtin" class="ai-tag">自定义服务</span>
             </h2>
             <div class="hint">{{ current.freeNote }}</div>
           </div>
-          <div class="row">
+          <div class="row" style="flex-wrap: wrap; justify-content: flex-end">
+            <button
+              v-if="current.id !== activeProviderId"
+              class="btn sm primary"
+              data-action="set-active"
+              :disabled="settingActive || !canBeActive(current)"
+              :title="canBeActive(current) ? 'AI 核对 / 润色 / AI 取名默认使用该服务与模型' : '请先保存 API Key 再设为默认'"
+              @click="setActive(current.id)"
+            >{{ settingActive ? '设置中…' : '设为默认' }}</button>
             <button v-if="current.keyUrl" class="btn sm" @click="openUrl(current.keyUrl)">获取 API Key ↗</button>
             <button v-if="current.consoleUrl" class="btn sm" @click="openUrl(current.consoleUrl)">额度控制台 ↗</button>
           </div>
@@ -230,7 +240,7 @@
                 <option v-if="!draft.model || !draft.models.includes(draft.model)" :value="draft.model">
                   {{ draft.model || '（未选择模型，请先拉取或添加）' }}
                 </option>
-                <option v-for="m in draft.models" :key="m" :value="m">{{ m }}</option>
+                <option v-for="m in draft.models" :key="m" :value="m">{{ m }}{{ freeTag(m) ? `（${freeTag(m)}）` : '' }}</option>
               </select>
               <button
                 class="btn sm"
@@ -241,7 +251,10 @@
                 {{ fetchingModelsId === current.id ? '拉取中…' : '↻ 拉取模型列表' }}
               </button>
             </div>
-            <div class="hint">「拉取模型列表」会请求该服务商的 <code>/models</code> 接口（只读、不扣费），并与下面列表合并。</div>
+            <div class="hint">
+              「拉取模型列表」会请求该服务商的 <code>/models</code> 接口（只读、不扣费），并与下面列表合并；
+              列表里带 <span class="ai-free-tag">免费</span> 标记的是按公开规则长期免费的模型（如智谱 GLM-*-Flash、混元 hunyuan-lite、OpenRouter :free 等），其余模型可能计费，最终以厂商控制台为准。
+            </div>
           </div>
 
           <div class="field">
@@ -250,6 +263,7 @@
               <span v-if="!draft.models.length" class="hint">还没有模型：点上方「拉取模型列表」，或在下方手动添加模型 ID。</span>
               <span v-for="m in draft.models" :key="m" class="ai-model-chip" :class="{ active: m === draft.model }">
                 <button type="button" class="ai-chip-main" :title="'选用 ' + m" @click="pickModel(m)">{{ m }}</button>
+                <span v-if="freeTag(m)" class="ai-free-tag" :class="{ local: freeTag(m) === '本地' }" :title="freeTag(m) === '本地' ? '本机推理，无 API 费用' : '按公开规则为免费档模型，限速与可用性以厂商控制台为准'">{{ freeTag(m) }}</span>
                 <button type="button" class="ai-chip-x" title="从列表移除" @click="removeModel(current.id, m)">×</button>
               </span>
             </div>
@@ -292,8 +306,19 @@
           </div>
         </div>
 
+        <div class="ai-card ai-capabilities">
+          <div class="sec-title" style="margin-top: 0">AI 写作能力入口（统一复用这里的默认服务与模型）</div>
+          <ul class="ai-steps">
+            <li><b>节点完成度核对</b>：小说节点窗口 → 选中节点并关联章节（可多选）→「AI 核对完成度」。多章会自动分批（每批 ≤6 章 / ≤6500 字），证据必须为正文原文摘录，点「采纳」才会勾选。</li>
+            <li><b>全章润色 / 选区润色</b>：主窗口编辑区顶部工具栏。左右对照显示改动，确认后整章替换会自动保留原稿副本章节并写入时光机；选区只替换选中文字。</li>
+            <li><b>AI 取名</b>：取名器窗口勾选「AI 取名（同时生成）」，与本地名字同数量、同分类规则。</li>
+            <li><b>灵感随笔归纳（评估中，未开放）</b>：见 <code>docs/ai-features-plan-cost.md</code>，确认值得做再实现。</li>
+          </ul>
+        </div>
+
         <div class="ai-foot">
-          说明：额度查询与「拉取模型列表」只是向服务商发送只读 GET 请求，不会调用模型，也不会产生推理费用。
+          说明：额度查询与「拉取模型列表」只是向服务商发送只读 GET 请求，不会调用模型，也不会产生推理费用；
+          只有在你点击「AI 核对 / 润色 / AI 取名」时才会调用模型并生成推理费用（免费档模型通常为 0 元）。
           显示的是查询时的账户余额 / 授信；免费额度、资源包与到期时间以各厂商控制台为准（免费档清单与限速会调整）。
         </div>
       </template>
@@ -306,6 +331,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   currencyLabel,
   formatMoney,
+  modelFreeTag,
   type AiProviderPublicState,
   type QuotaSnapshot,
 } from '@inkforge/core'
@@ -313,6 +339,7 @@ import {
 interface ConfigResp {
   ok: boolean
   providers?: AiProviderPublicState[]
+  activeProviderId?: string
   error?: string
 }
 
@@ -337,6 +364,8 @@ interface Draft {
 const SNAP_LS_KEY = 'inkforge.ai.quota.v1'
 
 const providers = ref<AiProviderPublicState[]>([])
+const activeProviderId = ref('')
+const settingActive = ref(false)
 const selectedId = ref('')
 const drafts = reactive<Record<string, Draft>>({})
 const keyDraft = reactive<Record<string, string>>({})
@@ -395,6 +424,38 @@ function snapTotalText(id: string): string {
   return s ? formatMoney(s.total, s.currency) : '—'
 }
 
+/** 当前选中服务商下某模型的免费标注（'' / 免费 / 本地）。 */
+function freeTag(modelId: string): string {
+  return current.value ? modelFreeTag(current.value.id, modelId) : ''
+}
+
+/** 是否可设为默认服务：内置需 Key 的厂商要已保存 Key；自定义服务 / Ollama 可直接用。 */
+function canBeActive(p: AiProviderPublicState): boolean {
+  if (!p.builtin) return true
+  if (!p.requiresKey) return true
+  return p.hasKey
+}
+
+async function setActive(id: string) {
+  if (settingActive.value) return
+  settingActive.value = true
+  try {
+    const res = (await window.inkforge?.aiSetActiveProvider(id)) as ConfigResp | undefined
+    if (!res?.ok) {
+      flash(id, res?.error || '设为默认失败', true)
+      return
+    }
+    applyConfig(res)
+    const p = providers.value.find((x) => x.id === id)
+    flash(id, '已设为默认 AI 服务；核对 / 润色 / 取名都会使用它')
+    refreshHint.value = `默认 AI 服务：${p?.name || id}`
+  } catch (err) {
+    flash(id, `设为默认失败：${err instanceof Error ? err.message : String(err)}`, true)
+  } finally {
+    settingActive.value = false
+  }
+}
+
 function initDraft(p: AiProviderPublicState) {
   drafts[p.id] = {
     name: p.name,
@@ -422,6 +483,7 @@ function syncDraft(p: AiProviderPublicState) {
 function applyConfig(res: ConfigResp | undefined | null, syncId?: string): void {
   if (!res || !res.ok || !res.providers) return
   providers.value = res.providers
+  if (typeof res.activeProviderId === 'string') activeProviderId.value = res.activeProviderId
   const ids = new Set<string>()
   for (const p of res.providers) {
     ids.add(p.id)
@@ -680,10 +742,14 @@ async function fetchModels(id: string) {
     }
     d.models = merged
     if (!d.model && merged.length) d.model = merged[0]
+    const freeCount = res.models.filter((m) => !!modelFreeTag(id, m)).length
+    const freeNote = freeCount ? `，其中标注免费/本地 ${freeCount} 个` : ''
     if (added > 0) {
-      await persistDraft(id, { successMsg: `已拉取 ${res.models.length} 个模型，新增 ${added} 个，已保存` })
+      await persistDraft(id, {
+        successMsg: `已拉取 ${res.models.length} 个模型${freeNote}，新增 ${added} 个，已保存`,
+      })
     } else {
-      flash(id, `已拉取 ${res.models.length} 个模型，均在当前列表中`)
+      flash(id, `已拉取 ${res.models.length} 个模型${freeNote}，均在当前列表中`)
     }
   } catch (err) {
     flash(id, `拉取模型列表失败：${err instanceof Error ? err.message : String(err)}`, true)

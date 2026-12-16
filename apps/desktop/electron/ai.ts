@@ -4,17 +4,22 @@ import { join } from 'node:path'
 import {
   AI_PROVIDERS,
   CUSTOM_PROVIDER_ID_PREFIX,
+  chatEndpointFor,
   customProviderBase,
+  explainChatError,
   explainQuotaError,
   findAiProvider,
   isCustomProviderId,
   mergeModelIds,
   modelsEndpointFor,
+  parseChatCompletion,
   parseModelList,
   parseQuota,
   quotaEndpointFor,
   type AiProviderPreset,
   type AiProviderPublicState,
+  type ChatMessage,
+  type ChatUsage,
   type QuotaSnapshot,
 } from '@inkforge/core'
 
@@ -44,15 +49,20 @@ interface StoredConfig {
   version: 2
   providers: Record<string, StoredProvider>
   customProviders: CustomProviderDef[]
+  /** 默认 AI 服务：AI 核对 / 润色 / 取名等能力未指定服务商时使用 */
+  activeProviderId?: string
 }
 
 interface ConfigResponse {
   ok: boolean
   providers?: AiProviderPublicState[]
+  activeProviderId?: string
   error?: string
 }
 
 const HTTP_TIMEOUT_MS = 10_000
+/** AI 生成（核对 / 润色 / 取名）可能较慢，单独给 120 秒超时 */
+const CHAT_TIMEOUT_MS = 120_000
 
 function aiConfigFile(): string {
   const override = process.env.INKFORGE_DATA_DIR
@@ -123,7 +133,15 @@ async function loadStored(): Promise<StoredConfig> {
       const item = cleanStoredProvider(v)
       if (Object.keys(item).length) providers[id] = item
     }
-    return { version: 2, providers, customProviders }
+    const activeRaw = typeof parsed.activeProviderId === 'string' ? parsed.activeProviderId : ''
+    const activeProviderId =
+      activeRaw && (findAiProvider(activeRaw) || customSeen.has(activeRaw)) ? activeRaw : undefined
+    return {
+      version: 2,
+      providers,
+      customProviders,
+      ...(activeProviderId ? { activeProviderId } : {}),
+    }
   } catch {
     return { version: 2, providers: {}, customProviders: [] }
   }
@@ -206,6 +224,52 @@ function resolvePreset(cfg: StoredConfig, providerId: string): AiProviderPreset 
   if (builtin) return builtin
   const def = cfg.customProviders.find((d) => d.id === providerId)
   return def ? customProviderBase(def) : undefined
+}
+
+/** 服务是否已可用于调用模型：需要 Key 的服务商必须已保存 Key；本机 Ollama / 免鉴权自定义服务可直接用。 */
+function providerReady(cfg: StoredConfig, preset: AiProviderPreset): boolean {
+  if (!findAiProvider(preset.id)) return true // 自定义服务：是否要 Key 由该端点决定
+  if (!preset.requiresKey) return true
+  const key = cfg.providers[preset.id]?.apiKey
+  return typeof key === 'string' && key.length > 0
+}
+
+/** 当前生效的默认服务：配置的 activeProviderId 可用则用之，否则回落到列表中第一个可用服务。 */
+function resolveActiveProviderId(cfg: StoredConfig): string | undefined {
+  if (cfg.activeProviderId) {
+    const preset = resolvePreset(cfg, cfg.activeProviderId)
+    if (preset && providerReady(cfg, preset)) return preset.id
+  }
+  const list = buildProviderList(cfg)
+  return list.find((p) => providerReady(cfg, p))?.id
+}
+
+function configResponse(cfg: StoredConfig): ConfigResponse {
+  return {
+    ok: true,
+    providers: publicProviders(cfg),
+    activeProviderId: resolveActiveProviderId(cfg) ?? '',
+  }
+}
+
+/** 保存后维护默认服务：当前默认仍可用则保留；否则优先切到刚配置好的服务，再否则回落到任一可用服务。 */
+function ensureActive(cfg: StoredConfig, preferredId?: string): void {
+  const currentOk = (() => {
+    if (!cfg.activeProviderId) return false
+    const p = resolvePreset(cfg, cfg.activeProviderId)
+    return !!p && providerReady(cfg, p)
+  })()
+  if (currentOk) return
+  if (preferredId) {
+    const pref = resolvePreset(cfg, preferredId)
+    if (pref && providerReady(cfg, pref)) {
+      cfg.activeProviderId = preferredId
+      return
+    }
+  }
+  const fallback = buildProviderList(cfg).find((p) => providerReady(cfg, p))
+  if (fallback) cfg.activeProviderId = fallback.id
+  else delete cfg.activeProviderId
 }
 
 function hostOf(url: string): string {
@@ -370,10 +434,46 @@ function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
+interface ChatResponse {
+  ok: boolean
+  content?: string
+  providerId?: string
+  providerName?: string
+  model?: string
+  finishReason?: string
+  usage?: ChatUsage
+  error?: string
+  httpStatus?: number
+}
+
+/** 校验并清洗发往模型的对话消息（只接受 system/user/assistant，限制条数与总字数）。 */
+function cleanChatMessages(
+  input: unknown
+): { ok: true; messages: ChatMessage[] } | { ok: false; error: string } {
+  if (!Array.isArray(input) || !input.length) return { ok: false, error: '缺少对话消息' }
+  if (input.length > 40) return { ok: false, error: '消息条数过多' }
+  const out: ChatMessage[] = []
+  let total = 0
+  for (const item of input) {
+    if (!item || typeof item !== 'object') return { ok: false, error: '消息格式不正确' }
+    const o = item as Record<string, unknown>
+    const role = o.role
+    if (role !== 'system' && role !== 'user' && role !== 'assistant') {
+      return { ok: false, error: '消息角色只能是 system / user / assistant' }
+    }
+    if (typeof o.content !== 'string' || !o.content.trim()) return { ok: false, error: '消息内容不能为空' }
+    if (o.content.length > 80_000) return { ok: false, error: '单条消息过长（最多 8 万字）' }
+    total += o.content.length
+    if (total > 160_000) return { ok: false, error: '发送给 AI 的文本过长，请分批或缩小范围' }
+    out.push({ role, content: o.content })
+  }
+  return { ok: true, messages: out }
+}
+
 export function registerAiIpc(): void {
   ipcMain.handle('ai:get-config', async (): Promise<ConfigResponse> => {
     const cfg = await loadStored()
-    return { ok: true, providers: publicProviders(cfg) }
+    return configResponse(cfg)
   })
 
   /** 保存某家服务商的 Key / Base URL / 当前模型 / 模型列表；自定义服务还可改名称。未传入的字段保持原值。 */
@@ -387,12 +487,15 @@ export function registerAiIpc(): void {
         if (!builtin && !customDef) throw new Error('未知的 AI 服务商')
         const preset = builtin ?? customProviderBase(customDef!)
         const merged: StoredProvider = { ...(c.providers[providerId] ?? {}) }
+        let keySaved = false
 
         if ('apiKey' in p) {
           const cleaned = cleanKey(p.apiKey)
           if (!cleaned.ok) throw new Error(cleaned.error)
-          if (cleaned.value) merged.apiKey = cleaned.value
-          else delete merged.apiKey
+          if (cleaned.value) {
+            merged.apiKey = cleaned.value
+            keySaved = true
+          } else delete merged.apiKey
         }
         if ('baseUrl' in p) {
           const cleaned = cleanBaseUrl(p.baseUrl)
@@ -432,9 +535,10 @@ export function registerAiIpc(): void {
 
         if (Object.keys(merged).length) c.providers[providerId] = merged
         else delete c.providers[providerId]
-        return publicProviders(c)
+        ensureActive(c, keySaved ? providerId : undefined)
+        return configResponse(c)
       })
-      return { ok: true, providers }
+      return providers
     } catch (err) {
       return { ok: false, error: errText(err) }
     }
@@ -476,9 +580,10 @@ export function registerAiIpc(): void {
           if (models.length) st.models = models
           if (model) st.model = model
           c.providers[id] = st
-          return { id, providers: publicProviders(c) }
+          ensureActive(c, id)
+          return { id, response: configResponse(c) }
         })
-        return { ok: true, id: created.id, providers: created.providers }
+        return { ...created.response, id: created.id }
       } catch (err) {
         return { ok: false, error: `创建失败：${errText(err)}` }
       }
@@ -491,14 +596,16 @@ export function registerAiIpc(): void {
       return { ok: false, error: '只能删除自定义服务' }
     }
     try {
-      const providers = await withConfig((c) => {
+      const response = await withConfig((c) => {
         const before = c.customProviders.length
         c.customProviders = c.customProviders.filter((d) => d.id !== providerId)
         if (c.customProviders.length === before) throw new Error('该自定义服务不存在')
         delete c.providers[providerId]
-        return publicProviders(c)
+        if (c.activeProviderId === providerId) delete c.activeProviderId
+        ensureActive(c)
+        return configResponse(c)
       })
-      return { ok: true, providers }
+      return response
     } catch (err) {
       return { ok: false, error: errText(err) }
     }
@@ -513,6 +620,117 @@ export function registerAiIpc(): void {
   ipcMain.handle('ai:query-quota', async (_e, providerId: unknown) => {
     if (typeof providerId !== 'string') return errorSnapshot('', '缺少服务商标识')
     return queryQuota(providerId)
+  })
+
+  /** 设置默认 AI 服务（AI 核对 / 润色 / 取名等未指定服务商时使用）。 */
+  ipcMain.handle('ai:set-active-provider', async (_e, providerId: unknown) => {
+    if (typeof providerId !== 'string' || !providerId) return { ok: false, error: '缺少服务商标识' }
+    try {
+      const response = await withConfig((c) => {
+        const preset = resolvePreset(c, providerId)
+        if (!preset) throw new Error('未知的 AI 服务商')
+        if (!providerReady(c, preset)) throw new Error('请先为该服务保存 API Key，再设为默认')
+        c.activeProviderId = providerId
+        return configResponse(c)
+      })
+      return response
+    } catch (err) {
+      return { ok: false, error: errText(err) }
+    }
+  })
+
+  /**
+   * AI 对话补全（由主进程携带 Key 转发，渲染进程拿不到明文 Key）。
+   * 这是唯一会产生推理费用的接口：仅在用户点击核对 / 润色 / AI 取名时调用。
+   */
+  ipcMain.handle('ai:chat', async (_e, req: unknown) => {
+    const payload = req && typeof req === 'object' ? (req as Record<string, unknown>) : {}
+    const messages = cleanChatMessages(payload.messages)
+    if (!messages.ok) return { ok: false, error: messages.error }
+    const cfg = await loadStored()
+    const wanted = typeof payload.providerId === 'string' && payload.providerId ? payload.providerId : ''
+    const providerId = wanted || resolveActiveProviderId(cfg) || ''
+    if (!providerId) {
+      return {
+        ok: false,
+        error: '还没有可用的 AI 服务：请先在「AI 额度」窗口保存任一厂商的 API Key（免费档可用智谱 GLM-4-Flash / 混元 hunyuan-lite 等）。',
+      }
+    }
+    const preset = resolvePreset(cfg, providerId)
+    if (!preset) return { ok: false, error: '未知的 AI 服务商' }
+    const st = cfg.providers[providerId] ?? {}
+    if (findAiProvider(providerId) && preset.requiresKey && !st.apiKey) {
+      return { ok: false, error: `「${preset.short}」尚未配置 API Key，请先在「AI 额度」窗口保存 Key。` }
+    }
+    const baseUrl = st.baseUrl || preset.baseUrl
+    const url = chatEndpointFor(baseUrl)
+    if (!url) return { ok: false, error: 'Base URL 无效，无法推导 /chat/completions 地址' }
+    const models = mergeModelIds(st.models && st.models.length ? st.models : preset.models)
+    const model = st.model || preset.defaultModel || models[0] || ''
+    if (!model) return { ok: false, error: '该服务还没有可用模型：请先在「AI 额度」窗口拉取模型列表或手动选择模型' }
+
+    const temperature =
+      typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
+        ? Math.max(0, Math.min(2, payload.temperature))
+        : undefined
+    const maxTokensRaw = typeof payload.maxTokens === 'number' && Number.isFinite(payload.maxTokens) ? payload.maxTokens : 2048
+    const maxTokens = Math.max(64, Math.min(16384, Math.round(maxTokensRaw)))
+    const body: Record<string, unknown> = {
+      model,
+      messages: messages.messages,
+      stream: false,
+      max_tokens: maxTokens,
+    }
+    if (temperature !== undefined) body.temperature = temperature
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }
+    if (st.apiKey) headers.Authorization = `Bearer ${st.apiKey}`
+
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), CHAT_TIMEOUT_MS)
+    let res: Response
+    try {
+      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: ctrl.signal })
+    } catch {
+      const error = ctrl.signal.aborted
+        ? `AI 请求超时（${CHAT_TIMEOUT_MS / 1000} 秒）：文本可能过长或免费档排队较慢，请缩小范围（例如改用选区润色）或换用其他模型后重试`
+        : `无法连接 ${hostOf(url)}，请检查网络、代理或 Base URL`
+      return { ok: false, error }
+    } finally {
+      clearTimeout(timer)
+    }
+    let text = ''
+    try {
+      text = await res.text()
+    } catch {
+      text = ''
+    }
+    let raw: unknown = text
+    try {
+      raw = text ? JSON.parse(text) : null
+    } catch {
+      raw = text
+    }
+    if (!res.ok) {
+      return { ok: false, error: explainChatError(res.status, raw), httpStatus: res.status }
+    }
+    try {
+      const parsed = parseChatCompletion(raw)
+      const out: ChatResponse = {
+        ok: true,
+        content: parsed.content,
+        providerId,
+        providerName: preset.name,
+        model: parsed.model || model,
+        finishReason: parsed.finishReason,
+        usage: parsed.usage,
+      }
+      return out
+    } catch (err) {
+      return { ok: false, error: errText(err) }
+    }
   })
 
   /** 仅允许打开 http/https 外链（申请 Key、查看额度控制台）。 */

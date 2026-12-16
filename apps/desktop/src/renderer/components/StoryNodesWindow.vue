@@ -90,19 +90,50 @@
             <input type="date" :value="current.dueDate || ''" @change="onDueDate" />
           </div>
           <div class="field">
-            <label>关联章节（用于关键词检测）</label>
-            <select :value="current.chapterId || ''" @change="onChapter">
-              <option value="">不关联</option>
-              <option v-for="c in chapterOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-            </select>
-          </div>
-          <div class="field">
             <label>标签（逗号分隔）</label>
             <input
               :value="(current.tags || []).join('，')"
               placeholder="高潮，感情线，转折"
               @change="onTags"
             />
+          </div>
+        </div>
+
+        <!-- 关联章节（可多选，供本地检测与 AI 分批核对） -->
+        <div class="sn-section sn-chapters-sec">
+          <div class="row">
+            <b>关联章节（可多选）</b>
+            <span class="hint">
+              已选 {{ linkedChapters.length }} 章 / 最多 {{ MAX_LINKED_CHAPTERS }} 章{{ linkedChapters.length ? ` · 正文约 ${linkedChars} 字` : '' }}
+            </span>
+            <div class="spacer" style="flex: 1"></div>
+            <button class="btn sm" :class="{ active: chapterPickerOpen }" data-action="toggle-chapters" @click="chapterPickerOpen = !chapterPickerOpen">
+              {{ chapterPickerOpen ? '收起章节选择' : '选择章节' }}
+            </button>
+          </div>
+          <div class="sn-chapter-chips">
+            <span v-for="c in linkedChapters" :key="c.id" class="chip sn-chapter-chip" :title="c.label">
+              {{ c.label }}<span class="x" @click="unlinkChapter(c.id)">×</span>
+            </span>
+            <span v-if="!linkedChapters.length" class="hint">
+              还没有关联章节。可以一次关联多章（例如一个节点跨 12 章）：本地关键词检测会合并这些章节；
+              AI 核对会自动按「每批 ≤{{ EVAL_MAX_CHAPTERS }} 章 / ≤{{ EVAL_MAX_CHARS }} 字」分批，再按重要内容合并结论。
+            </span>
+          </div>
+          <div v-if="chapterPickerOpen" class="sn-chapter-picker" data-role="chapter-picker">
+            <div v-if="!volumes.length" class="hint">本书还没有卷 / 章节。</div>
+            <template v-for="v in volumes" :key="v.id">
+              <div class="sn-chapter-vol">
+                {{ v.title }} <span class="hint">· 已选 {{ countVolumeLinked(v) }} 章</span>
+              </div>
+              <div class="sn-chapter-opts">
+                <label v-for="c in v.chapters" :key="c.id" class="sn-chapter-opt" :class="{ on: isLinked(c.id) }">
+                  <input type="checkbox" :checked="isLinked(c.id)" @change="onToggleChapter(c.id, $event)" />
+                  <span class="sn-chapter-name">{{ c.title }}</span>
+                  <span class="hint">{{ countChineseWords(c.content) }} 字</span>
+                </label>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -174,10 +205,12 @@
 
           <div class="sn-detect">
             <div class="row wrap">
-              <button class="btn sm" :disabled="!current.chapterId || !current.keyPoints.length" @click="runDetect">
+              <button class="btn sm" :disabled="!linkedChapters.length || !current.keyPoints.length" @click="runDetect">
                 本地关键词检测（免费，辅助）
               </button>
-              <span class="hint">只做关键词匹配并给出建议，不会自动置完成；换说法/代称可能漏检，可由你手动勾选或取消。</span>
+              <span class="hint">
+                合并关联的 {{ linkedChapters.length }} 章做关键词匹配，只给建议、不自动勾选；换说法/代称可能漏检，可手动勾选或取消。
+              </span>
             </div>
             <div v-if="detectResults.length" class="sn-detect-result">
               <div v-for="r in detectResults" :key="r.id" class="sn-detect-row">
@@ -191,6 +224,53 @@
                   采纳命中项（勾选 {{ matchedCount }} 项）
                 </button>
                 <button class="btn sm" @click="detect = null">关闭检测结果</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- AI 核对（多章自动分批；只给建议，证据须为原文摘录） -->
+          <div class="sn-detect sn-ai-eval">
+            <div class="row wrap">
+              <button
+                class="btn sm primary"
+                data-action="ai-eval"
+                :disabled="aiLoading || !current.keyPoints.length || !linkedChapters.length"
+                @click="runAiEval"
+              >
+                {{ aiLoading ? aiProgress : 'AI 核对完成度' }}
+              </button>
+              <span class="hint">
+                {{ linkedChapters.length ? `将把已选的 ${linkedChapters.length} 章自动分成 ${plannedBatchCount} 批（每批 ≤${EVAL_MAX_CHAPTERS} 章 / ≤${EVAL_MAX_CHARS} 字）逐批送默认 AI 核对，再按重要内容合并结论；证据必须为正文原文摘录，采纳后才会勾选。` : '先关联章节后才能使用 AI 核对。请先在「AI 额度」窗口配置服务商并保存 API Key。' }}
+              </span>
+            </div>
+            <div v-if="aiError" class="ai-error" style="margin-top: 8px" data-role="ai-eval-error">{{ aiError }}</div>
+            <div v-if="aiEval && aiEval.nodeId === current.id" class="sn-ai-result" data-role="ai-eval-result">
+              <div class="row wrap">
+                <b>AI 核对结果</b>
+                <span class="ai-tag ok">命中 {{ aiMatchedCount }} / {{ aiEval.results.length }}</span>
+                <span class="hint">
+                  {{ aiEval.providerName }} · {{ aiEval.model }} · {{ aiEval.batchCount }} 批 · 约 {{ aiEval.chars }} 字{{ aiEval.totalTokens ? ` · tokens ${aiEval.totalTokens}` : '' }}
+                </span>
+                <div class="spacer" style="flex: 1"></div>
+                <button class="btn sm primary" data-action="adopt-ai" :disabled="!aiMatchedCount" @click="adoptAiEval">
+                  采纳 AI 命中项（勾选 {{ aiMatchedCount }} 项）
+                </button>
+                <button class="btn sm" @click="aiEval = null">关闭结果</button>
+              </div>
+              <div v-for="r in aiEval.results" :key="r.keyPointId" class="sn-ai-row" :class="{ hit: r.matched }">
+                <span class="sn-detect-tag" :class="r.matched ? 'hit' : 'miss'">{{ r.matched ? '命中' : '未命中' }}</span>
+                <div class="sn-ai-body">
+                  <div>
+                    <b>{{ r.text }}</b>
+                    <span class="hint">
+                      · 置信度 {{ Math.round(r.confidence * 100) }}%<template v-if="r.matched && r.batchIndexes.length"> · 第 {{ r.batchIndexes.join('、') }} 批</template>
+                    </span>
+                  </div>
+                  <div v-if="r.matched" class="sn-ai-evidence">证据：「{{ r.evidence }}」</div>
+                  <div class="hint">
+                    {{ r.reason }}<template v-if="r.invalidEvidence">（证据无效，未计入命中）</template>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -286,12 +366,21 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import {
+  NODE_EVAL_MAX_CHAPTERS,
+  NODE_EVAL_MAX_CHARS,
+  NODE_EVAL_MAX_LISTED_CHAPTERS,
   STORY_NODE_LINK_KINDS,
+  buildNodeEvalBatches,
+  buildNodeEvalMessages,
   countChineseWords,
   detectKeyPointMatches,
+  mergeNodeEvalResults,
   nodeProgress,
   nodeStatus,
+  parseNodeEvalResponse,
+  type KeyPointEvalResult,
   type KeyPointMatch,
+  type NodeEvalBatchOutcome,
   type StoryNode,
   type StoryNodeKeyPoint,
   type StoryNodeLink,
@@ -317,6 +406,27 @@ const newLink = reactive<{ kind: StoryNodeLinkKind; name: string; note: string }
   note: '',
 })
 const detect = ref<{ nodeId: string; results: KeyPointMatch[] } | null>(null)
+const EVAL_MAX_CHAPTERS = NODE_EVAL_MAX_CHAPTERS
+const EVAL_MAX_CHARS = NODE_EVAL_MAX_CHARS
+const MAX_LINKED_CHAPTERS = NODE_EVAL_MAX_LISTED_CHAPTERS
+const chapterPickerOpen = ref(false)
+
+// ---- AI 分批核对 ----
+interface AiEvalView {
+  nodeId: string
+  results: KeyPointEvalResult[]
+  batchCount: number
+  chars: number
+  providerName: string
+  model: string
+  totalTokens: number
+  at: number
+}
+const aiLoading = ref(false)
+const aiProgress = ref('')
+const aiError = ref('')
+const aiEval = ref<AiEvalView | null>(null)
+
 const notice = ref('')
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const summaryEl = ref<HTMLTextAreaElement | null>(null)
@@ -329,13 +439,53 @@ let tickInt: ReturnType<typeof setInterval> | undefined
 const nodes = computed(() => store.bookStoryNodes)
 const current = computed(() => nodes.value.find((n) => n.id === selectedId.value) ?? null)
 const volumes = computed(() => store.currentBook?.volumes ?? [])
-const chapterOptions = computed(() => {
-  const out: Array<{ id: string; label: string }> = []
+interface LinkedChapter {
+  id: string
+  title: string
+  label: string
+  volumeId: string
+  volumeTitle: string
+  content: string
+  words: number
+}
+/** 当前节点关联的章节（按全书目录顺序；旧数据 chapterId 兼容由 store 迁移）。 */
+const linkedChapters = computed<LinkedChapter[]>(() => {
+  const n = current.value
+  const ids = new Set(n?.chapterIds ?? [])
+  if (!ids.size) return []
+  const out: LinkedChapter[] = []
   for (const v of volumes.value) {
-    for (const c of v.chapters) out.push({ id: c.id, label: `${v.title} / ${c.title}` })
+    for (const c of v.chapters) {
+      if (!ids.has(c.id)) continue
+      out.push({
+        id: c.id,
+        title: c.title,
+        label: `${v.title} / ${c.title}`,
+        volumeId: v.id,
+        volumeTitle: v.title,
+        content: c.content || '',
+        words: countChineseWords(c.content || ''),
+      })
+    }
   }
   return out
 })
+const linkedChars = computed(() => linkedChapters.value.reduce((n, c) => n + c.content.length, 0))
+const plannedBatchCount = computed(() => {
+  const chapters = linkedChapters.value.map((c) => ({
+    id: c.id,
+    title: c.title,
+    volumeTitle: c.volumeTitle,
+    content: c.content,
+  }))
+  return buildNodeEvalBatches(chapters).length
+})
+const aiMatchedIds = computed(() => {
+  const r = aiEval.value
+  if (!r || !current.value || r.nodeId !== current.value.id) return []
+  return r.results.filter((x) => x.matched).map((x) => x.keyPointId)
+})
+const aiMatchedCount = computed(() => aiMatchedIds.value.length)
 
 function statusOf(n: StoryNode) {
   return nodeStatus(n)
@@ -468,12 +618,50 @@ function onDueDate(e: Event) {
   if (!n) return
   store.updateStoryNode(n.id, { dueDate: (e.target as HTMLInputElement).value || undefined })
 }
-function onChapter(e: Event) {
+function isLinked(chapterId: string): boolean {
+  return !!current.value?.chapterIds?.includes(chapterId)
+}
+function countVolumeLinked(v: { chapters: Array<{ id: string }> }): number {
+  const ids = current.value?.chapterIds ?? []
+  return v.chapters.filter((c) => ids.includes(c.id)).length
+}
+function resetAiEval() {
+  aiEval.value = null
+  aiError.value = ''
+}
+function setChapterIds(ids: string[]) {
   const n = current.value
   if (!n) return
-  const v = (e.target as HTMLSelectElement).value
-  store.updateStoryNode(n.id, { chapterId: v || undefined })
+  store.updateStoryNode(n.id, { chapterIds: ids })
   detect.value = null
+  resetAiEval()
+}
+function onToggleChapter(chapterId: string, e: Event) {
+  const n = current.value
+  if (!n) return
+  const checked = (e.target as HTMLInputElement).checked
+  const cur = new Set(n.chapterIds ?? [])
+  if (checked) {
+    if (cur.has(chapterId)) return
+    if (cur.size >= MAX_LINKED_CHAPTERS) {
+      ;(e.target as HTMLInputElement).checked = false
+      window.alert(`一个节点最多关联 ${MAX_LINKED_CHAPTERS} 章。请先取消一些不相关的章节，再关联新章节。`)
+      return
+    }
+    cur.add(chapterId)
+  } else {
+    cur.delete(chapterId)
+  }
+  // 保持全书目录顺序，便于展示与分批
+  const ordered: string[] = []
+  for (const v of volumes.value) for (const c of v.chapters) if (cur.has(c.id)) ordered.push(c.id)
+  for (const id of cur) if (!ordered.includes(id)) ordered.push(id)
+  setChapterIds(ordered)
+}
+function unlinkChapter(chapterId: string) {
+  const n = current.value
+  if (!n) return
+  setChapterIds((n.chapterIds ?? []).filter((id) => id !== chapterId))
 }
 function onTags(e: Event) {
   const n = current.value
@@ -495,6 +683,7 @@ function addKp() {
   store.addKeyPoint(n.id, t)
   newKpText.value = ''
   detect.value = null
+  resetAiEval()
 }
 function confirmRemoveKp(kp: StoryNodeKeyPoint) {
   const n = current.value
@@ -502,6 +691,7 @@ function confirmRemoveKp(kp: StoryNodeKeyPoint) {
   if (!window.confirm(`删除重要内容「${kp.text}」？`)) return
   store.removeKeyPoint(n.id, kp.id)
   detect.value = null
+  resetAiEval()
 }
 function onToggleKp(kp: StoryNodeKeyPoint, e: Event) {
   const n = current.value
@@ -515,6 +705,7 @@ function onKpText(kp: StoryNodeKeyPoint, e: Event) {
   if (!v) return
   store.updateKeyPoint(n.id, kp.id, { text: v })
   detect.value = null
+  resetAiEval()
 }
 function onKpKeywords(kp: StoryNodeKeyPoint, e: Event) {
   const n = current.value
@@ -526,6 +717,7 @@ function onKpKeywords(kp: StoryNodeKeyPoint, e: Event) {
     .filter(Boolean)
   store.updateKeyPoint(n.id, kp.id, { keywords })
   detect.value = null
+  resetAiEval()
 }
 function toggleCompleted() {
   const n = current.value
@@ -535,24 +727,25 @@ function toggleCompleted() {
   say(p.completed ? '已取消完成标记，节点回到进行中/未开始' : '节点已标记完成')
 }
 
-// ---- 本地关键词检测 ----
+// ---- 本地关键词检测（合并所有关联章节） ----
 function runDetect() {
   const n = current.value
   if (!n) return
-  const c = n.chapterId ? store.findChapter(n.chapterId) : null
-  if (!c) {
-    window.alert('请先在「关联章节」选择要检测的章节。')
+  const chapters = linkedChapters.value
+  if (!chapters.length) {
+    window.alert('请先展开「选择章节」，勾选要检测的章节（可多选）。')
     return
   }
   if (!n.keyPoints.length) {
     window.alert('请先添加重要内容。')
     return
   }
-  if (!(c.content || '').trim()) {
-    window.alert('关联章节还没有正文，无法检测。')
+  const text = chapters.map((c) => c.content).join('\n')
+  if (!text.trim()) {
+    window.alert('关联章节都还没有正文，无法检测。')
     return
   }
-  detect.value = { nodeId: n.id, results: detectKeyPointMatches(c.content, n.keyPoints) }
+  detect.value = { nodeId: n.id, results: detectKeyPointMatches(text, n.keyPoints) }
 }
 function adoptDetect() {
   const n = current.value
@@ -562,6 +755,94 @@ function adoptDetect() {
   store.markKeyPointsDone(n.id, ids)
   detect.value = null
   say(`已勾选 ${ids.length} 项命中内容；未命中的可手动勾选，已勾选的也可随时手动取消。`)
+}
+
+// ---- AI 核对：多章自动分批 → 逐批调用 → 按重要内容 OR 合并 ----
+async function runAiEval() {
+  const n = current.value
+  if (!n || aiLoading.value) return
+  if (!n.keyPoints.length) {
+    window.alert('请先添加重要内容（AI 才能逐项核对）。')
+    return
+  }
+  const chapters = linkedChapters.value
+  if (!chapters.length) {
+    window.alert('请先关联至少一个章节（可多选）。')
+    return
+  }
+  if (!chapters.some((c) => c.content.trim())) {
+    window.alert('关联的章节都还没有正文，无法核对。')
+    return
+  }
+  const batches = buildNodeEvalBatches(
+    chapters.map((c) => ({ id: c.id, title: c.title, volumeTitle: c.volumeTitle, content: c.content }))
+  )
+  if (!batches.length) {
+    window.alert('没有可核对的正文。')
+    return
+  }
+  aiLoading.value = true
+  aiError.value = ''
+  aiEval.value = null
+  const outcomes: NodeEvalBatchOutcome[] = []
+  let providerName = ''
+  let model = ''
+  let totalTokens = 0
+  let totalChars = 0
+  try {
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i]
+      aiProgress.value = `正在核对第 ${i + 1}/${batches.length} 批…`
+      const msgs = buildNodeEvalMessages(n, batch, batches.length)
+      const res = await window.inkforge?.aiChat({
+        messages: msgs.map((m) => ({ role: m.role, content: m.content })),
+        temperature: 0.1,
+        maxTokens: 1024,
+      })
+      if (!res || !res.ok) {
+        aiError.value = `第 ${i + 1}/${batches.length} 批核对失败：${res?.error || '未获取到 AI 返回'}`
+        return
+      }
+      if (res.providerName) providerName = res.providerName
+      if (res.model) model = res.model
+      totalTokens += res.usage?.totalTokens || 0
+      let parsed
+      try {
+        parsed = parseNodeEvalResponse(res.content || '', n.keyPoints, batch.sourceText)
+      } catch (err) {
+        aiError.value = `第 ${i + 1}/${batches.length} 批返回无法解析：${err instanceof Error ? err.message : String(err)}`
+        return
+      }
+      outcomes.push({ batchIndex: batch.index, results: parsed })
+      totalChars += batch.chars
+    }
+    const merged = mergeNodeEvalResults(n.keyPoints, outcomes)
+    aiEval.value = {
+      nodeId: n.id,
+      results: merged,
+      batchCount: batches.length,
+      chars: totalChars,
+      providerName,
+      model,
+      totalTokens,
+      at: Date.now(),
+    }
+    const hit = merged.filter((r) => r.matched).length
+    say(`AI 核对完成：命中 ${hit}/${merged.length} 项（共 ${batches.length} 批）；请核对证据后点「采纳 AI 命中项」才会勾选`)
+  } catch (err) {
+    aiError.value = err instanceof Error ? err.message : String(err)
+  } finally {
+    aiLoading.value = false
+    aiProgress.value = ''
+  }
+}
+function adoptAiEval() {
+  const n = current.value
+  const ids = aiMatchedIds.value
+  if (!n || !ids.length) return
+  store.markKeyPointsDone(n.id, ids)
+  aiEval.value = null
+  say(`已勾选 ${ids.length} 项 AI 命中的重点内容；未命中项可手动勾选，已勾选的可随时取消。`)
 }
 
 // ---- 细纲与插入正文 ----
@@ -675,6 +956,7 @@ function syncSelection() {
 watch(selectedId, () => {
   flushTimer()
   detect.value = null
+  resetAiEval()
 })
 watch(
   () => store.currentBookId,

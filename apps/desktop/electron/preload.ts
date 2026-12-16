@@ -40,6 +40,15 @@ const api = {
   aiFetchModels: (providerId: string) => ipcRenderer.invoke('ai:fetch-models', providerId),
   /** 查询某家厂商的剩余额度（只读 GET，不触发推理与扣费）。 */
   aiQueryQuota: (providerId: string) => ipcRenderer.invoke('ai:query-quota', providerId),
+  /** 设置默认 AI 服务（AI 核对 / 润色 / 取名未指定服务商时使用）。 */
+  aiSetActiveProvider: (providerId: string) => ipcRenderer.invoke('ai:set-active-provider', providerId),
+  /** AI 对话补全（主进程携带 Key 转发；会调用模型并产生推理费用）。 */
+  aiChat: (req: {
+    providerId?: string
+    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
+    temperature?: number
+    maxTokens?: number
+  }) => ipcRenderer.invoke('ai:chat', req),
   /** 用系统浏览器打开 http/https 链接（申请 Key、查看额度控制台）。 */
   openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
   /** 独立窗口把选中细纲插入主窗口正文光标处。 */

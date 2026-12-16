@@ -225,6 +225,61 @@ function saveSelection() {
   if (el.contains(r.commonAncestorContainer)) savedRange = r.cloneRange()
 }
 
+/** 当前有效的选中范围：优先编辑器内的实时选区，其次最近一次保存的选区（点工具栏后仍保留）。 */
+function currentSelectedRange(): Range | null {
+  const el = editorRef.value
+  if (!el) return null
+  const sel = window.getSelection()
+  if (sel && sel.rangeCount) {
+    const r = sel.getRangeAt(0)
+    if (el.contains(r.commonAncestorContainer) && !r.collapsed) return r.cloneRange()
+  }
+  if (savedRange && !savedRange.collapsed && el.contains(savedRange.commonAncestorContainer)) {
+    return savedRange.cloneRange()
+  }
+  return null
+}
+
+/** 读取正文中选中的纯文本（供选区润色）。 */
+function getSelectedText(): string {
+  const r = currentSelectedRange()
+  if (!r) return ''
+  return r.toString().replace(/\u200b/g, '')
+}
+
+/** 用新文本替换最近选中的正文（供确认局部润色）；替换后触发 onInput 写回 store。 */
+function replaceSelectedText(text: string): boolean {
+  const el = editorRef.value
+  const r = currentSelectedRange()
+  if (!el || !r) return false
+  el.focus()
+  const sel = window.getSelection()
+  if (sel) {
+    sel.removeAllRanges()
+    sel.addRange(r)
+  }
+  let ok = false
+  try {
+    ok = document.execCommand('insertText', false, text)
+  } catch {
+    ok = false
+  }
+  if (!ok) {
+    r.deleteContents()
+    const node = document.createTextNode(text)
+    r.insertNode(node)
+    r.setStartAfter(node)
+    r.collapse(true)
+    if (sel) {
+      sel.removeAllRanges()
+      sel.addRange(r)
+    }
+  }
+  savedRange = null
+  onInput()
+  return true
+}
+
 function restoreSelection() {
   const el = editorRef.value
   if (!el) return
@@ -295,6 +350,8 @@ defineExpose({
   reload,
   syncIfStale,
   insertExternalText,
+  getSelectedText,
+  replaceSelectedText,
   focusEditor: () => editorRef.value?.focus(),
 })
 </script>

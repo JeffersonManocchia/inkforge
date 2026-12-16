@@ -12,6 +12,7 @@ import {
   buildChapterDocx,
   buildBookDocx,
   generateNameBatch,
+  formatChapterTitle,
   type Book,
   type Volume,
   type Chapter,
@@ -31,6 +32,7 @@ import {
   type StoryNodeKeyPoint,
   type StoryNodeLink,
   type StoryNodeLinkKind,
+  type ChapterNumberStyle,
 } from '@inkforge/core'
 
 function uid(prefix: string): string {
@@ -52,7 +54,7 @@ function makeChapter(title: string, volumeId: string, order: number): Chapter {
   }
 }
 
-function makeVolume(title: string, bookId: string, order: number): Volume {
+function makeVolume(title: string, bookId: string, order: number, style: ChapterNumberStyle = 'cn'): Volume {
   const v: Volume = {
     id: uid('v'),
     bookId,
@@ -60,7 +62,7 @@ function makeVolume(title: string, bookId: string, order: number): Volume {
     order,
     chapters: [],
   }
-  const c = makeChapter('第一章', v.id, 0)
+  const c = makeChapter(formatChapterTitle(1, style), v.id, 0)
   v.chapters.push(c)
   return v
 }
@@ -139,6 +141,8 @@ export const useStore = defineStore('inkforge', () => {
   const feeSettings = ref<FeeSettings>(mergeFeeSettings())
   /** 小说节点：工作台「细纲 + 完成度」，与大纲独立，按书隔离。 */
   const storyNodes = ref<StoryNode[]>([])
+  /** 新建章节的编号风格（默认中文「第一章」，可在设置里改为「第1章」）。 */
+  const chapterNumberStyle = ref<ChapterNumberStyle>('cn')
   const lastCloudSyncAt = ref(0)
 
   const syncState = ref<'idle' | 'syncing' | 'success' | 'error'>('idle')
@@ -224,7 +228,7 @@ export const useStore = defineStore('inkforge', () => {
     options?: { targetWords?: number; genre?: string; description?: string }
   ): Book {
     const id = uid('b')
-    const v = makeVolume('第一卷', id, 0)
+    const v = makeVolume('第一卷', id, 0, chapterNumberStyle.value)
     const book: Book = {
       id,
       title: title.trim() || '未命名书籍',
@@ -321,8 +325,16 @@ export const useStore = defineStore('inkforge', () => {
   function addVolume() {
     if (!currentBook.value) return
     const order = currentBook.value.volumes.length
-    currentBook.value.volumes.push(makeVolume(`第${order + 1}卷`, currentBook.value.id, order))
+    currentBook.value.volumes.push(
+      makeVolume(`第${order + 1}卷`, currentBook.value.id, order, chapterNumberStyle.value)
+    )
     persist()
+  }
+
+  /** 切换新建章节的编号风格（只影响之后新建的章节，不改已有章节标题）。 */
+  function setChapterNumberStyle(style: ChapterNumberStyle) {
+    chapterNumberStyle.value = style === 'arabic' ? 'arabic' : 'cn'
+    persist(180)
   }
 
   function renameVolume(volumeId: string, title: string) {
@@ -335,7 +347,7 @@ export const useStore = defineStore('inkforge', () => {
   function addChapter(volumeId: string) {
     const v = currentBook.value?.volumes.find((x) => x.id === volumeId)
     if (!v) return
-    const c = makeChapter(`第${v.chapters.length + 1}章`, volumeId, v.chapters.length)
+    const c = makeChapter(formatChapterTitle(v.chapters.length + 1, chapterNumberStyle.value), volumeId, v.chapters.length)
     v.chapters.push(c)
     currentChapterId.value = c.id
     persist()
@@ -833,7 +845,8 @@ export const useStore = defineStore('inkforge', () => {
     summary?: string
     /** 传 null 明确未分卷；不传则默认取当前章节所在卷 */
     volumeId?: string | null
-    chapterId?: string
+    /** 关联章节（可多选） */
+    chapterIds?: string[]
   }): StoryNode | null {
     const b = currentBook.value
     if (!b) return null
@@ -849,6 +862,9 @@ export const useStore = defineStore('inkforge', () => {
     )
     const order = sameGroup.reduce((m, n) => Math.max(m, n.order), -1) + 1
     const now = Date.now()
+    const linkedIds = Array.from(
+      new Set((input?.chapterIds ?? []).filter((id) => typeof id === 'string' && !!findChapter(id)))
+    )
     const node: StoryNode = {
       id: uid('sn'),
       bookId: b.id,
@@ -858,7 +874,7 @@ export const useStore = defineStore('inkforge', () => {
       keyPoints: [],
       links: [],
       order,
-      chapterId: input?.chapterId || undefined,
+      ...(linkedIds.length ? { chapterIds: linkedIds } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -876,7 +892,7 @@ export const useStore = defineStore('inkforge', () => {
         | 'summary'
         | 'volumeId'
         | 'dueDate'
-        | 'chapterId'
+        | 'chapterIds'
         | 'plannedWords'
         | 'manualDone'
         | 'tags'
@@ -893,9 +909,16 @@ export const useStore = defineStore('inkforge', () => {
       if (patch.volumeId === undefined) delete n.volumeId
       else if (patch.volumeId) n.volumeId = patch.volumeId
     }
-    if ('chapterId' in patch) {
-      if (!patch.chapterId || !findChapter(patch.chapterId)) delete n.chapterId
-      else n.chapterId = patch.chapterId
+    if ('chapterIds' in patch) {
+      const ids = Array.from(
+        new Set(
+          (Array.isArray(patch.chapterIds) ? patch.chapterIds : []).filter(
+            (id) => typeof id === 'string' && !!findChapter(id)
+          )
+        )
+      )
+      if (ids.length) n.chapterIds = ids
+      else delete n.chapterIds
     }
     if ('dueDate' in patch) {
       if (!patch.dueDate) delete n.dueDate
@@ -1050,6 +1073,70 @@ export const useStore = defineStore('inkforge', () => {
     persist(180)
   }
 
+  // ------------------------------------------------------------------ AI 润色应用与原文副本
+
+  /** 局部润色前把当前章节存入时光机（返回是否创建了快照）。 */
+  function snapshotAiPolish(label = 'AI 局部润色前'): boolean {
+    const c = currentChapter.value
+    if (!c) return false
+    return !!pushVersion(c, label)
+  }
+
+  /**
+   * 应用整章润色：必须保留原文副本。
+   * 1) 先把原稿存入时光机（「AI 润色前原稿」）；
+   * 2) 在同卷紧邻位置创建原稿副本章节（原标题 +「（润色前原稿）」，保留原富文本）；
+   * 3) 再把当前章替换为润色后的纯文本。
+   */
+  function applyChapterPolish(revised: string): { ok: boolean; error?: string; copyTitle?: string } {
+    const c = currentChapter.value
+    const book = currentBook.value
+    if (!c || !book) return { ok: false, error: '没有打开的章节' }
+    const next = (revised || '').replace(/\r\n/g, '\n').trim()
+    if (!next) return { ok: false, error: '润色结果为空，无法替换' }
+    if (next === c.content) return { ok: false, error: '润色结果与原文完全相同，无需替换' }
+    // 1) 时光机快照
+    pushVersion(c, 'AI 润色前原稿')
+    // 2) 同卷原稿副本
+    let vol: Volume | undefined
+    let idx = -1
+    for (const v of book.volumes) {
+      const i = v.chapters.findIndex((x) => x.id === c.id)
+      if (i >= 0) {
+        vol = v
+        idx = i
+        break
+      }
+    }
+    let copyTitle = ''
+    if (vol) {
+      const base = `${c.title}（润色前原稿）`
+      let title = base
+      let n = 2
+      while (vol.chapters.some((x) => x.title === title)) title = `${base} ${n++}`
+      const copy = makeChapter(title, vol.id, c.order + 1)
+      copy.content = c.content
+      if (c.contentHtml) copy.contentHtml = c.contentHtml
+      copy.updatedAt = Date.now()
+      copy.rev = 1
+      copy.hash = contentHash(copy.content)
+      vol.chapters.splice(idx + 1, 0, copy)
+      vol.chapters.forEach((ch, i) => {
+        ch.order = i
+      })
+      copyTitle = title
+    }
+    // 3) 替换当前章为润色稿
+    c.content = next
+    delete c.contentHtml
+    c.updatedAt = Date.now()
+    c.rev += 1
+    c.hash = contentHash(next)
+    book.updatedAt = Date.now()
+    persist(120)
+    return { ok: true, copyTitle }
+  }
+
   // ------------------------------------------------------------------ 序列化 / 自动保存
 
   function serialize(): ProjectData {
@@ -1073,6 +1160,7 @@ export const useStore = defineStore('inkforge', () => {
       feeSettings: feeSettings.value,
       lastCloudSyncAt: lastCloudSyncAt.value || undefined,
       storyNodes: storyNodes.value,
+      chapterNumberStyle: chapterNumberStyle.value,
     }
   }
 
@@ -1166,12 +1254,27 @@ export const useStore = defineStore('inkforge', () => {
       sensitiveSourceUrls.value = d.sensitiveSourceUrls ?? []
       pomodoro.value = mergePomodoro(d.pomodoro)
       feeSettings.value = mergeFeeSettings(d.feeSettings)
+      chapterNumberStyle.value = d.chapterNumberStyle === 'arabic' ? 'arabic' : 'cn'
       if (!(opts?.remote && isStoryNodesWindow)) {
-        storyNodes.value = (d.storyNodes ?? []).map((n) => ({
-          ...n,
-          keyPoints: Array.isArray(n.keyPoints) ? n.keyPoints : [],
-          links: Array.isArray(n.links) ? n.links : [],
-        }))
+        storyNodes.value = (d.storyNodes ?? []).map((n) => {
+          // 旧数据 migration：单选 chapterId → 多选 chapterIds（保留旧字段兼容但不再写回）
+          const raw = { ...n } as StoryNode & { chapterId?: string; chapterIds?: unknown }
+          const legacyId = typeof raw.chapterId === 'string' ? raw.chapterId : ''
+          delete raw.chapterId
+          const ids = Array.isArray(raw.chapterIds)
+            ? raw.chapterIds.filter((x): x is string => typeof x === 'string')
+            : legacyId
+              ? [legacyId]
+              : []
+          const unique = Array.from(new Set(ids))
+          if (unique.length) raw.chapterIds = unique
+          else delete raw.chapterIds
+          return {
+            ...raw,
+            keyPoints: Array.isArray(raw.keyPoints) ? raw.keyPoints : [],
+            links: Array.isArray(raw.links) ? raw.links : [],
+          }
+        })
       }
       lastCloudSyncAt.value = d.lastCloudSyncAt ?? 0
       openTabs.value = (d.openTabs ?? []).filter((id) => books.value.some((b) => b.id === id))
@@ -1354,11 +1457,13 @@ export const useStore = defineStore('inkforge', () => {
     currentBookId, currentChapterId, openTabs, syncState, statusText,
     autoSaveState, autoSaveAt, autoSavePath, hydrated,
     history, inspirations, sensitiveWords, sensitiveSourceUrls, pomodoro, feeSettings, storyNodes, lastCloudSyncAt,
+    chapterNumberStyle,
     currentBook, openBooks, currentChapter, bookCharacters, bookRelations, bookOutlines, bookStoryNodes,
     totalWords, chapterWords, targetWords, remainingWords, bookProgressPct, hasUnsyncedChanges,
     ensureCurrent, createBook, openBook, closeBookTab, updateBook, deleteBook,
-    addVolume, renameVolume, addChapter, renameChapter, deleteChapter,
+    addVolume, renameVolume, addChapter, renameChapter, deleteChapter, setChapterNumberStyle,
     findChapter, updateContent, formatCurrent, addPreset,
+    snapshotAiPolish, applyChapterPolish,
     snapshotCurrent, chapterHistory, restoreVersion, removeVersion,
     addCharacter, updateCharacter, removeCharacter, addRelation, updateRelation, removeRelation,
     addStoryNode, updateStoryNode, removeStoryNode, currentVolumeId,

@@ -2,6 +2,9 @@
 
 export type ID = string
 
+/** 章节编号风格：中文数字（第一章）/ 阿拉伯数字（第1章）。 */
+export type ChapterNumberStyle = 'cn' | 'arabic'
+
 export interface Book {
   id: ID
   title: string
@@ -194,7 +197,9 @@ export interface StoryNode {
   manualDone?: boolean
   /** 预计完成日期 YYYY-MM-DD */
   dueDate?: string
-  /** 关联章节（可选，用于关键词检测与字数统计） */
+  /** 关联章节（可选，可多选，用于关键词检测、字数统计与 AI 分批核对） */
+  chapterIds?: ID[]
+  /** @deprecated 旧版单选关联；读取时迁移为 chapterIds，新数据不再写入 */
   chapterId?: ID
   plannedWords?: number
   /** 累计写作时长（毫秒） */
@@ -261,4 +266,6 @@ export interface ProjectData {
   lastCloudSyncAt?: number
   /** 小说节点（工作台「细纲 + 完成度」），按书隔离。 */
   storyNodes?: StoryNode[]
+  /** 新建章节的编号风格（默认中文：第一章）。 */
+  chapterNumberStyle?: ChapterNumberStyle
 }

@@ -869,3 +869,158 @@ body.is-resizing { user-select: none !important; }
 }
 .ai-dirty { color: var(--accent); font-weight: 600; margin-left: 2px; }
 .ai-note .btn { margin-top: 2px; }
+
+/* ============================================================
+   第 9 轮新增：章节内联重命名 / 编号设置 / 多章 AI 核对 / 润色对照 / AI 取名
+   ============================================================ */
+
+/* ---- 目录内联重命名 ---- */
+.tree-row .vol-title, .tree-row .chap-title { flex: 0 1 auto; min-width: 0; }
+.tree-rename {
+  flex: 1; min-width: 0; height: 24px; padding: 2px 6px; font-size: 12.5px;
+  border: 1px solid var(--accent); border-radius: 5px; background: var(--panel);
+  color: var(--text); outline: none; user-select: text;
+}
+.tree-edit, .chap-edit {
+  display: inline-block; opacity: .35; background: transparent; border: none; color: var(--text-dim);
+  font-size: 11px; line-height: 1; padding: 1px 2px; flex: 0 0 auto; border-radius: 3px;
+}
+.tree-row:hover .tree-edit, .tree-row:hover .chap-edit,
+.tree-row.selected .chap-edit { opacity: 1; color: var(--accent); }
+.tree-edit:hover, .chap-edit:hover { background: var(--panel); }
+.tree-row.chapter:hover .chap-del { display: inline-block; }
+.sn-radio { gap: 6px; margin: 5px 0; cursor: pointer; font-size: 12.5px; }
+.sn-radio input { margin: 0; }
+.toolbar .ai-btn { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); white-space: nowrap; }
+.toolbar .ai-btn:hover { background: var(--panel); }
+
+/* ---- 小说节点：多章关联 ---- */
+.sn-chapter-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; min-height: 26px; }
+.sn-chapter-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; font-size: 11px; line-height: 1.5; }
+.sn-chapter-chip .x { cursor: pointer; padding: 0 3px; color: var(--text-dim); }
+.sn-chapter-chip .x:hover { color: var(--danger); }
+.sn-chapter-picker {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 8px 10px; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+}
+.sn-chapter-vol { font-size: 11px; font-weight: 600; color: var(--text-dim); margin-top: 4px; }
+.sn-chapter-opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 3px 8px; }
+.sn-chapter-opt {
+  display: flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 6px;
+  cursor: pointer; font-size: 12px; border: 1px solid transparent; min-width: 0;
+}
+.sn-chapter-opt:hover { background: var(--panel); }
+.sn-chapter-opt.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.sn-chapter-opt input { flex: 0 0 auto; margin: 0; }
+.sn-chapter-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- 小说节点：AI 核对结果 ---- */
+.sn-ai-result {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.sn-ai-row {
+  display: flex; gap: 8px; align-items: flex-start; padding: 6px 7px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--panel);
+}
+.sn-ai-row.hit { border-color: var(--success); background: rgba(47, 163, 107, .07); }
+.sn-ai-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12px; line-height: 1.6; }
+.sn-ai-evidence {
+  font-size: 12px; padding: 3px 7px; border-left: 2px solid var(--success);
+  background: rgba(47, 163, 107, .08); border-radius: 3px; color: var(--text); word-break: break-word;
+}
+
+/* ---- AI 润色对照弹窗 ---- */
+.polish-mask { z-index: 80; }
+.polish-modal {
+  width: min(1180px, 94vw); height: min(84vh, 840px); display: flex; flex-direction: column;
+  background: var(--panel); color: var(--text); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, .32);
+}
+.polish-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 11px 14px; border-bottom: 1px solid var(--border); background: var(--panel-2);
+}
+.polish-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.polish-title b { font-size: 14px; }
+.polish-stats { white-space: nowrap; color: var(--accent); font-variant-numeric: tabular-nums; }
+.polish-loading {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 16px;
+  padding: 30px; color: var(--text);
+}
+.polish-spinner {
+  width: 28px; height: 28px; border-radius: 50%; flex: 0 0 auto;
+  border: 3px solid var(--border); border-top-color: var(--accent); animation: polish-spin .8s linear infinite;
+}
+@keyframes polish-spin { to { transform: rotate(360deg); } }
+.polish-error {
+  margin: 16px; padding: 14px; border: 1px solid var(--danger); border-radius: 10px;
+  background: var(--panel-2); color: var(--text); display: flex; flex-direction: column; gap: 8px;
+}
+.polish-error b { color: var(--danger); }
+.polish-error-text { color: var(--danger); font-size: 12.5px; line-height: 1.7; word-break: break-word; }
+.polish-same {
+  margin: 10px 14px 0; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 8px;
+  background: var(--accent-soft); color: var(--accent); font-size: 12px;
+}
+.polish-warn {
+  margin: 10px 14px 0; padding: 8px 10px; border: 1px solid var(--danger); border-radius: 8px;
+  background: var(--panel-2); color: var(--danger); font-size: 12px; line-height: 1.6;
+}
+.polish-diff {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+  background: var(--border); margin-top: 10px; border-top: 1px solid var(--border);
+}
+.polish-pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+.polish-pane-head {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px;
+  border-bottom: 1px solid var(--border); background: var(--panel-2); flex: 0 0 auto;
+}
+.polish-pane-head b { font-size: 12.5px; }
+.polish-text {
+  flex: 1; min-height: 0; overflow: auto; padding: 14px 16px; white-space: pre-wrap;
+  word-break: break-word; line-height: 1.9; font-size: 13.5px;
+  background: var(--editor-bg); color: var(--editor-text); user-select: text;
+}
+.df-del { background: rgba(224, 82, 82, .16); color: var(--danger); text-decoration: line-through; text-decoration-color: rgba(224, 82, 82, .65); border-radius: 2px; }
+.df-ins { background: rgba(47, 163, 107, .2); color: var(--success); border-radius: 2px; padding: 0 1px; font-weight: 500; }
+.df-legend-del { color: var(--danger); }
+.df-legend-ins { color: var(--success); }
+.polish-foot {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel-2); flex: 0 0 auto;
+}
+.polish-foot-tip { flex: 1 1 260px; line-height: 1.6; }
+.polish-foot-tip b { color: var(--accent); }
+@media (max-width: 860px) {
+  .polish-diff { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
+
+/* ---- AI 窗口：免费模型标签 / 默认服务 / 能力入口 ---- */
+.ai-side .ai-provider > .row { flex-wrap: wrap; row-gap: 2px; }
+.ai-free-tag {
+  display: inline-block; flex: 0 0 auto; font-size: 10px; line-height: 1.5; padding: 0 5px;
+  border-radius: 8px; border: 1px solid var(--success); color: var(--success);
+  background: rgba(47, 163, 107, .1); white-space: nowrap; font-weight: 500;
+}
+.ai-free-tag.local { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+.ai-model-chip .ai-chip-main { max-width: 230px; }
+.ai-model-chip .ai-free-tag { margin: 0 1px; }
+.ai-capabilities .ai-steps { gap: 6px; }
+.ai-capabilities .ai-steps li { line-height: 1.7; color: var(--text); font-size: 12px; }
+.ai-capabilities .ai-steps b { color: var(--accent); }
+.ai-head > .row .btn { flex: 0 0 auto; white-space: nowrap; }
+
+/* ---- 取名器：AI 取名区 ---- */
+.name-ai-toggle {
+  height: 31px; gap: 5px; white-space: nowrap; cursor: pointer; font-size: 12px;
+  padding: 0 9px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--panel-2); color: var(--text); flex: 0 0 auto;
+}
+.name-ai-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.name-ai-toggle input { margin: 0; }
+.name-ai-zone { border-top: 1px dashed var(--border); margin-top: 10px; padding-top: 2px; }
+.name-ai-zone .sec-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ai-name-card { border-color: var(--accent); }
+.name-ai-error { margin-bottom: 8px; }
+.name-ai-loading { padding: 12px; border: 1px dashed var(--border); border-radius: 8px; }

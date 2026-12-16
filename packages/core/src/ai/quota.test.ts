@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AI_PROVIDERS, customProviderBase, findAiProvider, isCustomProviderId } from './providers.js'
+import { modelFreeTag } from './models.js'
 import {
   currencyLabel,
   explainQuotaError,
@@ -190,4 +191,20 @@ test('toAmount / formatMoney / currencyLabel', () => {
   assert.equal(currencyLabel('CNY'), '人民币')
   assert.equal(currencyLabel('USD'), '美元')
   assert.equal(currencyLabel(''), '人民币')
+})
+
+test('modelFreeTag 标注已知免费/本地模型，无法判定的不臆测', () => {
+  assert.equal(modelFreeTag('zhipu', 'glm-4-flash'), '免费')
+  assert.equal(modelFreeTag('zhipu', 'glm-4.7-flash'), '免费')
+  assert.equal(modelFreeTag('zhipu', 'glm-4-plus'), '')
+  assert.equal(modelFreeTag('hunyuan', 'hunyuan-lite'), '免费')
+  assert.equal(modelFreeTag('hunyuan', 'hunyuan-turbos-latest'), '')
+  assert.equal(modelFreeTag('siliconflow', 'THUDM/GLM-4-9B-0414'), '免费')
+  assert.equal(modelFreeTag('siliconflow', 'deepseek-ai/DeepSeek-V3'), '')
+  assert.equal(modelFreeTag('openrouter', 'deepseek/deepseek-r1:free'), '免费')
+  assert.equal(modelFreeTag('openrouter', 'openai/gpt-4o-mini'), '')
+  assert.equal(modelFreeTag('ollama', 'qwen3:8b'), '本地')
+  assert.equal(modelFreeTag('deepseek', 'deepseek-flash'), '')
+  assert.equal(modelFreeTag('custom-x', 'whatever-free'), '')
+  assert.equal(modelFreeTag('zhipu', ''), '')
 })

@@ -25,6 +25,7 @@
           <option value="eye">护眼</option>
           <option value="paper">羊皮纸</option>
         </select>
+        <button class="btn sm" title="写作设置（新建章节编号风格等）" @click="openSettings">设置</button>
       </div>
 
       <div class="tabbar">
@@ -58,9 +59,25 @@
           </div>
           <div class="tree">
             <template v-for="v in store.currentBook?.volumes || []" :key="v.id">
-              <div class="tree-row volume" @click="toggleVolume(v.id)" @dblclick="onRenameVolume(v)">
+              <div class="tree-row volume" @click="toggleVolume(v.id)" @dblclick="startRenameVolume(v)">
                 <span class="caret">{{ collapsedVolumes[v.id] ? '▸' : '▾' }}</span>
-                <span class="vol-title">{{ v.title }}</span>
+                <input
+                  v-if="renameTarget?.kind === 'volume' && renameTarget.id === v.id"
+                  :ref="bindRenameInput"
+                  v-model="renameDraft"
+                  class="tree-rename"
+                  maxlength="60"
+                  aria-label="卷标题"
+                  @click.stop
+                  @dblclick.stop
+                  @keydown.enter.prevent="commitRename"
+                  @keydown.esc.prevent="cancelRename"
+                  @blur="commitRename"
+                />
+                <template v-else>
+                  <span class="vol-title" title="双击重命名本卷">{{ v.title }}</span>
+                  <button class="tree-edit" title="重命名本卷" @click.stop="startRenameVolume(v)">✎</button>
+                </template>
                 <span class="wc">{{ volWords(v) }}</span>
                 <button class="btn sm add-chapter-btn" title="在本卷新建章节" @click.stop="onAddChapter(v.id)">+章</button>
               </div>
@@ -71,9 +88,25 @@
                   class="tree-row chapter"
                   :class="{ selected: c.id === store.currentChapterId }"
                   @click="store.currentChapterId = c.id"
-                  @dblclick="onRenameChapter(c)"
+                  @dblclick="startRenameChapter(c)"
                 >
-                  <span class="chap-title">{{ c.title }}</span>
+                  <input
+                    v-if="renameTarget?.kind === 'chapter' && renameTarget.id === c.id"
+                    :ref="bindRenameInput"
+                    v-model="renameDraft"
+                    class="tree-rename"
+                    maxlength="80"
+                    aria-label="章节标题"
+                    @click.stop
+                    @dblclick.stop
+                    @keydown.enter.prevent="commitRename"
+                    @keydown.esc.prevent="cancelRename"
+                    @blur="commitRename"
+                  />
+                  <template v-else>
+                    <span class="chap-title" title="双击重命名本章">{{ c.title }}</span>
+                    <button class="chap-edit" title="重命名本章" @click.stop="startRenameChapter(c)">✎</button>
+                  </template>
                   <span class="wc">{{ countWords(c.content) }}</span>
                   <button class="chap-del" title="删除本章" @click.stop="onDeleteChapter(c)">×</button>
                 </div>
@@ -122,7 +155,20 @@
             </label>
             <button class="btn sm" @click="openPresetSettings">排版设置</button>
             <button class="btn sm" @click="findReplaceOpen = true">查找替换</button>
-            <span class="hint fmt-tip">排版、格式与查找在顶部；其它功能在右侧竖排工具栏</span>
+            <span class="toolbar-sep"></span>
+            <button
+              class="btn sm ai-btn"
+              data-action="polish-chapter"
+              title="调用默认 AI 对整章正文润色；左右对照确认后才替换，原文自动保留副本"
+              @click="openChapterPolish"
+            >全章润色</button>
+            <button
+              class="btn sm ai-btn"
+              data-action="polish-selection"
+              title="先在正文中选中一段文字，再点此用 AI 只润色选中部分"
+              @click="openSelectionPolish"
+            >选区润色</button>
+            <span class="hint fmt-tip">排版、格式、查找与 AI 润色在顶部；其它功能在右侧竖排工具栏</span>
           </div>
 
           <div class="editor-wrap">
@@ -541,6 +587,43 @@
       </div>
     </div>
 
+    <!-- 写作设置 -->
+    <div v-if="settingsOpen" class="modal-mask" @click.self="settingsOpen = false">
+      <div class="modal" style="width: 470px">
+        <h3>写作设置</h3>
+        <div class="field">
+          <label>新建章节的编号风格（只影响之后新建的章节）</label>
+          <label class="row sn-radio">
+            <input v-model="chapterStyleDraft" type="radio" value="cn" data-field="chapter-style-cn" />
+            <span>中文数字：第一章、第二章 … 第十章、第十一章</span>
+          </label>
+          <label class="row sn-radio">
+            <input v-model="chapterStyleDraft" type="radio" value="arabic" data-field="chapter-style-arabic" />
+            <span>阿拉伯数字：第1章、第2章 … 第10章、第11章</span>
+          </label>
+          <div class="hint" style="margin-top: 7px; line-height: 1.7">
+            预览：<b>{{ chapterStylePreview }}</b>。新建卷时自动创建的首章也使用同一种风格；
+            已有章节不会被自动改名（在左侧目录双击章节名，或点 ✎ 即可重命名）。
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn" @click="settingsOpen = false">取消</button>
+          <button class="btn primary" data-action="save-settings" @click="saveSettings">保存设置</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- AI 润色对照确认 -->
+    <PolishDialog
+      v-if="polishOpen"
+      :key="polishKey"
+      :mode="polishMode"
+      :original="polishOriginal"
+      :context="polishContext"
+      @close="polishOpen = false"
+      @apply="onPolishApply"
+    />
+
     <!-- 新功能弹窗 -->
     <HistoryDialog v-if="historyOpen" @close="historyOpen = false" @restored="onHistoryRestored" />
     <SensitiveDialog v-if="sensitiveOpen" @close="sensitiveOpen = false" />
@@ -556,6 +639,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type CSSProperties } from 'vue'
 import {
   countChineseWords,
+  formatChapterTitle,
   hasInlineFormat,
   htmlToPlain,
   nodeProgress,
@@ -578,6 +662,7 @@ import HistoryDialog from './components/HistoryDialog.vue'
 import SensitiveDialog from './components/SensitiveDialog.vue'
 import PomodoroPanel from './components/PomodoroPanel.vue'
 import FeeDialog from './components/FeeDialog.vue'
+import PolishDialog from './components/PolishDialog.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const store = useStore()
@@ -780,6 +865,171 @@ const closeDialog = ref(false)
 const closingBusy = ref(false)
 const closeMsg = ref('')
 
+// ---- 写作设置（新建章节编号风格） ----
+const settingsOpen = ref(false)
+const chapterStyleDraft = ref<'cn' | 'arabic'>('cn')
+const chapterStylePreview = computed(
+  () => `${formatChapterTitle(1, chapterStyleDraft.value)} … ${formatChapterTitle(10, chapterStyleDraft.value)} … ${formatChapterTitle(12, chapterStyleDraft.value)}`
+)
+function openSettings() {
+  chapterStyleDraft.value = store.chapterNumberStyle
+  settingsOpen.value = true
+}
+function saveSettings() {
+  store.setChapterNumberStyle(chapterStyleDraft.value)
+  settingsOpen.value = false
+  toast(`已保存：新建章节将使用「${formatChapterTitle(1, chapterStyleDraft.value)}」风格命名`)
+}
+
+// ---- 目录内联重命名（替代 Electron 不支持的 window.prompt） ----
+const renameTarget = ref<{ kind: 'chapter' | 'volume'; id: string } | null>(null)
+const renameDraft = ref('')
+let renameInput: HTMLInputElement | null = null
+function bindRenameInput(el: unknown) {
+  if (el instanceof HTMLInputElement) {
+    renameInput = el
+    void nextTick(() => {
+      el.focus()
+      el.select()
+    })
+  }
+}
+function startRenameChapter(c: Chapter) {
+  const c2 = store.findChapter(c.id) ?? c
+  renameTarget.value = { kind: 'chapter', id: c.id }
+  renameDraft.value = c2.title
+  void nextTick(() => {
+    renameInput?.focus()
+    renameInput?.select()
+  })
+}
+function startRenameVolume(v: Volume) {
+  renameTarget.value = { kind: 'volume', id: v.id }
+  renameDraft.value = v.title
+  void nextTick(() => {
+    renameInput?.focus()
+    renameInput?.select()
+  })
+}
+function cancelRename() {
+  renameTarget.value = null
+  renameDraft.value = ''
+}
+function commitRename() {
+  const target = renameTarget.value
+  if (!target) return
+  const name = renameDraft.value.trim()
+  renameTarget.value = null
+  if (!name) return
+  if (target.kind === 'chapter') {
+    const c = store.findChapter(target.id)
+    if (c && c.title !== name) {
+      store.renameChapter(target.id, name)
+      toast(`章节已重命名为「${name}」`)
+    }
+  } else {
+    const v = store.currentBook?.volumes.find((x) => x.id === target.id)
+    if (v && v.title !== name) {
+      store.renameVolume(target.id, name)
+      toast(`卷已重命名为「${name}」`)
+    }
+  }
+}
+
+// ---- AI 润色（整章 / 选区） ----
+const polishOpen = ref(false)
+const polishMode = ref<'chapter' | 'selection'>('chapter')
+const polishOriginal = ref('')
+const polishContext = ref('')
+const polishKey = ref(0)
+
+async function ensureAiReady(): Promise<string> {
+  try {
+    const r = await window.inkforge?.aiGetConfig()
+    if (!r || !r.ok) return r?.error || '读取 AI 配置失败'
+    const active = ((r.providers || []) as Array<{ id: string }>).find((p) => p.id === r.activeProviderId)
+    if (!active) {
+      return '还没有可用的 AI 服务：请先在右侧「AI 额度」窗口保存任一厂商的 API Key（如智谱 GLM-4-Flash 免费档），并选好模型。'
+    }
+    return ''
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+async function openChapterPolish() {
+  const c = store.currentChapter
+  if (!c) return
+  if (!(c.content || '').trim()) {
+    window.alert('当前章节还没有正文，无法润色。')
+    return
+  }
+  const notReady = await ensureAiReady()
+  if (notReady) {
+    toast(notReady, true)
+    window.alert(notReady)
+    return
+  }
+  polishMode.value = 'chapter'
+  polishOriginal.value = c.content
+  polishContext.value = ''
+  polishKey.value++
+  polishOpen.value = true
+}
+async function openSelectionPolish() {
+  const c = store.currentChapter
+  if (!c) return
+  const text = richRef.value?.getSelectedText() || ''
+  if (!text.trim()) {
+    window.alert('请先在正文中用鼠标选中一段要润色的文字，再点「选区润色」。')
+    return
+  }
+  const notReady = await ensureAiReady()
+  if (notReady) {
+    toast(notReady, true)
+    window.alert(notReady)
+    return
+  }
+  const content = c.content || ''
+  const idx = content.indexOf(text)
+  let context = ''
+  if (idx >= 0) {
+    const before = content.slice(Math.max(0, idx - 240), idx)
+    const after = content.slice(idx + text.length, idx + text.length + 240)
+    context = `${before}${text}${after}`
+  }
+  polishMode.value = 'selection'
+  polishOriginal.value = text
+  polishContext.value = context
+  polishKey.value++
+  polishOpen.value = true
+}
+function onPolishApply(text: string) {
+  if (polishMode.value === 'chapter') {
+    const r = store.applyChapterPolish(text)
+    if (!r.ok) {
+      toast(r.error || '替换失败', true)
+      window.alert(r.error || '替换失败')
+      return
+    }
+    polishOpen.value = false
+    tracker = new StatsTracker(store.currentChapter?.content || '')
+    refreshLive()
+    void nextTick(() => richRef.value?.reload())
+    toast(`已替换为润色稿；原文已保留为副本「${r.copyTitle || '润色前原稿'}」并存入时光机`)
+    return
+  }
+  store.snapshotAiPolish('AI 局部润色前')
+  const ok = richRef.value?.replaceSelectedText(text)
+  polishOpen.value = false
+  if (!ok) {
+    window.alert('找不到原来的选区（可能切换了章节或移动了光标）。请重新选中文字后再试；本次未改动正文。')
+    return
+  }
+  tracker = new StatsTracker(store.currentChapter?.content || '')
+  refreshLive()
+  toast('已替换选中的文字（替换前内容已存入时光机）')
+}
+
 const toastMsg = ref('')
 const toastErr = ref(false)
 let toastMsgTimer: ReturnType<typeof setTimeout> | undefined
@@ -855,10 +1105,6 @@ function onBookTitle(e: Event) {
 function onAddVolume() {
   store.addVolume()
 }
-function onRenameVolume(v: Volume) {
-  const name = window.prompt('卷标题', v.title)
-  if (name) store.renameVolume(v.id, name)
-}
 function onAddChapter(volumeId: string) {
   collapsedVolumes[volumeId] = false
   store.addChapter(volumeId)
@@ -871,10 +1117,6 @@ function onAddChapterCurrent() {
   let target = vols.find((v) => v.chapters.some((c) => c.id === store.currentChapterId))
   if (!target) target = vols[vols.length - 1]
   if (target) onAddChapter(target.id)
-}
-function onRenameChapter(c: Chapter) {
-  const name = window.prompt('章节标题', c.title)
-  if (name) store.renameChapter(c.id, name)
 }
 function onDeleteChapter(c: Chapter) {
   if (!window.confirm(`确定删除章节「${c.title}」吗？\n本章内容（${countWords(c.content)} 字）将被删除，此操作不可撤销。`)) return

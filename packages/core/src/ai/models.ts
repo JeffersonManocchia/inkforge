@@ -73,3 +73,39 @@ export function mergeModelIds(...lists: Array<readonly unknown[] | undefined | n
   }
   return out
 }
+
+/**
+ * 模型是否属于「免费档」的本地标注（仅用于界面备注，最终以厂商控制台为准）。
+ * - 智谱：GLM-*-Flash 长期免费档
+ * - 混元：hunyuan-lite 长期免费
+ * - 硅基流动：预设里列出的 0 元小模型
+ * - OpenRouter：模型 ID 带 `:free` 后缀
+ * - 本机 Ollama：本地推理，无 API 费用
+ * 返回标签文案；无法判定时返回空字符串（不臆测付费/免费）。
+ */
+const SILICONFLOW_FREE_MODELS = new Set([
+  'THUDM/GLM-4-9B-0414',
+  'THUDM/GLM-Z1-9B-0414',
+  'Qwen/Qwen2.5-7B-Instruct',
+])
+
+export function modelFreeTag(providerId: string, modelId: string): string {
+  const id = (modelId || '').trim()
+  if (!id) return ''
+  const lower = id.toLowerCase()
+  if (providerId === 'zhipu') {
+    if (/(^|[/-])glm[-._a-z0-9]*flash/i.test(id)) return '免费'
+    return ''
+  }
+  if (providerId === 'hunyuan') {
+    return lower === 'hunyuan-lite' || lower.startsWith('hunyuan-lite-') ? '免费' : ''
+  }
+  if (providerId === 'siliconflow') {
+    return SILICONFLOW_FREE_MODELS.has(id) ? '免费' : ''
+  }
+  if (providerId === 'openrouter') {
+    return /:free$/i.test(id) ? '免费' : ''
+  }
+  if (providerId === 'ollama') return '本地'
+  return ''
+}

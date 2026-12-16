@@ -241,3 +241,28 @@
 - **安全不变**：明文 Key 只存在主进程配置文件，渲染进程与 IPC 响应中只有 `hasKey` + `hasKey` 脱敏串（前 3 后 4）；拉取模型列表同样由主进程携带 Bearer，不向渲染进程暴露 Key。测试中确认 `ai:get-config` 返回与草稿 JSON 均不含明文 Key。
 - **踩坑记录**：Vue `reactive` 的数组（Proxy）不能直接经 `contextBridge` 传给 preload（报 `An object could not be cloned.`），保存配置的 patch 需转成纯对象 / 纯数组再调用 IPC。
 - **验证**：隔离数据目录 + 本地 mock 厂商（`/hy/v1/models`、`/v1/models`、`/user/balance`、`/relay/v1/models`、`/unauth/v1/models`、`/err/v1/models`）CDP 端到端 39/39：内置 8 家顺序、混元展示/默认值/Key 提示、保存 Key + 改地址 + 拉取合并、手动增删模型与切换保存、恢复默认、DeepSeek 自动查余额 ¥66.66 + 拉取新模型、新增中转站自定义服务与拉取/改名、500 错误提示、删除、无 Key 本地服务拉取、非法 Key/URL 校验、刷新全部汇总、窗口关闭重开配置与余额缓存持久化、明文 Key 不下发、旧配置 `custom-legacy` 迁移。截图核对混元页与自定义服务页布局。
+
+
+## 10. 第 9 轮：AI 对话代理落地 + 默认服务 + 免费模型标注 + 四项 AI 能力（2026-12-16 已实现）
+
+作者在智谱保存 Key 成功后，要求：拉取模型时备注哪些免费；落地节点完成度评估、全章/选区润色、取名器 AI 取名；评估灵感随笔归纳串联；并问这些能力分开做还是集成。完整评估与费用见 **`docs/ai-features-plan-cost.md`**，本节只记主进程与配置变化。
+
+### 10.1 主进程通用 AI 调用
+- 配置 v2 新增 `activeProviderId`（默认 AI 服务）。`ai:get-config` 返回 `activeProviderId`；新增 `ai:set-active-provider`（未知服务或未存 Key 的内置厂商拒绝并提示先保存 Key）；保存 Key / 新增自定义 / 删除服务时 `ensureActive` 自动维护可用默认。
+- 新增 `ai:chat`（会实际调用模型并产生推理费用）：请求 `{providerId?, messages, temperature?, maxTokens?}`；未指定走默认服务；校验消息条数 ≤40、角色仅 system/user/assistant、单条 ≤8 万字、总计 ≤16 万字；请求体 `{model, messages, stream:false, max_tokens(64–16384，默认2048), temperature?(0–2)}`；Bearer 鉴权；120 秒超时；成功返回 `{ok, content, providerId, providerName, model, finishReason, usage}`；错误按 401/403/404/400/429/5xx 与超时/连接失败给中文说明（含厂商原文摘要）。
+- preload 新增 `aiChat` / `aiSetActiveProvider`。渲染进程仍拿不到明文 Key。
+- **踩坑/已修**：`cleanChatMessages` 返回 `{ok, messages}`，`ai:chat` 初版把整个对象当 `messages` 发给厂商，真实厂商会 400；CDP mock 发现后改为 `messages: messages.messages`。
+
+### 10.2 免费模型标注
+- core `ai/models.ts` 新增 `modelFreeTag(providerId, modelId)`：智谱 `glm-*-flash`→「免费」；混元 `hunyuan-lite*`→「免费」；硅基流动预设 3 个 0 元小模型→「免费」；OpenRouter `:free` 后缀→「免费」；Ollama→「本地」；其余留空（不臆测）。
+- AI 窗口模型下拉显示「模型（免费）」、chips 带 `免费/本地` 标签并说明口径（公开规则长期免费，限速与最终归属以厂商控制台为准）。
+
+### 10.3 能力实现与费用结论
+- 节点完成度评估：`outline/nodeEval.ts` 分批（≤6 章 / ≤6500 字）、切片、严格 JSON 解析 + 证据必须原文子串、跨批按重要内容 OR 合并；节点窗口多选章节（≤60，旧 `chapterId` 自动迁移）、逐批调用 `ai:chat`、采纳后才勾选。
+- 全章润色 / 选区润色：`ai/writing.ts` 提示词 + `textDiff.ts` 左右对照（行对齐 + 同位置改写字级 DP），`PolishDialog.vue` 红删绿增高亮；整章确认后先写时光机再同卷插入原稿副本、当前章替换；选区确认只替换选中并先写时光机。
+- AI 取名：`buildAiNamingMessages` / `parseAiNames`，与本地同数量、同分类/子分类规则、避开本地名与已收藏，仅中文汉字；取名器新增勾选开关与 AI 名字区。
+- 单项月费用（单人、免费档 ¥0；DeepSeek Flash 付费档）：节点核对约 ¥0.8–2、全章润色约 ¥0.8–1.7、选区润色 <¥0.1、AI 取名 <¥0.06；灵感随笔归纳串联（待拍板）约 ¥0.1–0.3/月、开发 3–5 人天，建议做「手动 + 生成副本 + 来源引用」MVP 并排到 M3 后。
+- 分开 vs 集成：结论为「场景内入口 + AI 窗口统一配置/额度/能力索引」，不单独做聊天式大工具。
+
+### 10.4 验证
+- core 54/54；`vue-tsc` 0 错；`electron-vite build` 通过；隔离目录 + 本地 mock CDP **82/82** 通过（明细见 `docs/ai-features-plan-cost.md` §7）。

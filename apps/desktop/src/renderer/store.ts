@@ -11,7 +11,10 @@ import {
   contentHash,
   buildChapterDocx,
   buildBookDocx,
+  buildStoryNodesDocx,
   generateNameBatch,
+  outlineToStoryDraft,
+  storyNodeToOutlineDraft,
   formatChapterTitle,
   type Book,
   type Volume,
@@ -850,6 +853,8 @@ export const useStore = defineStore('inkforge', () => {
     volumeId?: string | null
     /** 关联章节（可多选） */
     chapterIds?: string[]
+    /** 来自某个大纲节点的一键转换（用于避免重复转换） */
+    sourceOutlineId?: string
   }): StoryNode | null {
     const b = currentBook.value
     if (!b) return null
@@ -878,6 +883,7 @@ export const useStore = defineStore('inkforge', () => {
       links: [],
       order,
       ...(linkedIds.length ? { chapterIds: linkedIds } : {}),
+      ...(input?.sourceOutlineId ? { sourceOutlineId: input.sourceOutlineId } : {}),
       createdAt: now,
       updatedAt: now,
     }
@@ -943,6 +949,111 @@ export const useStore = defineStore('inkforge', () => {
   function removeStoryNode(id: string) {
     storyNodes.value = storyNodes.value.filter((n) => n.id !== id)
     persist(180)
+  }
+
+  /**
+   * 拖动小说节点排序：同卷内重排，或跨卷（含「未分卷」）移动到目标节点所在卷并插入到目标前/后。
+   * 跨卷时节点的 volumeId 一并变更。
+   */
+  function moveStoryNode(dragId: string, targetId: string, pos: 'before' | 'after'): boolean {
+    const b = currentBook.value
+    if (!b) return false
+    const drag = storyNodes.value.find((n) => n.id === dragId && n.bookId === b.id)
+    const target = storyNodes.value.find((n) => n.id === targetId && n.bookId === b.id)
+    if (!drag || !target || drag.id === target.id) return false
+    const validVol = (id?: string) =>
+      id && b.volumes.some((v) => v.id === id) ? id : undefined
+    const tVol = validVol(target.volumeId)
+    const dVol = validVol(drag.volumeId)
+    const group = (vid?: string) =>
+      storyNodes.value
+        .filter((n) => n.bookId === b.id && validVol(n.volumeId) === vid)
+        .sort((x, y) => x.order - y.order || x.createdAt - y.createdAt)
+
+    // 目标卷组（不含被拖节点），保持既有相对顺序
+    const targetGroup = group(tVol).filter((n) => n.id !== dragId)
+    if (dVol !== tVol) {
+      if (tVol) drag.volumeId = tVol
+      else delete drag.volumeId
+    }
+    const idx = targetGroup.findIndex((n) => n.id === targetId)
+    if (idx < 0) return false
+    targetGroup.splice(pos === 'before' ? idx : idx + 1, 0, drag)
+    targetGroup.forEach((n, i) => (n.order = i))
+    if (dVol !== tVol) {
+      // 原卷组重排，去掉移动后留下的空洞 order
+      group(dVol).forEach((n, i) => (n.order = i))
+    }
+    drag.updatedAt = Date.now()
+    persist(180)
+    return true
+  }
+
+  /**
+   * 大纲节点 → 小说节点：标题与补充内容转为节点标题与细纲，默认未分卷。
+   * 同一大纲节点已转换过则返回 existed，不重复创建。
+   */
+  function convertOutlineToStoryNode(outlineId: string): {
+    ok: boolean
+    existed?: boolean
+    node?: StoryNode
+    error?: string
+  } {
+    const b = currentBook.value
+    if (!b) return { ok: false, error: '请先打开一本书' }
+    const outline = outlines.value.find((n) => n.id === outlineId && n.bookId === b.id)
+    if (!outline) return { ok: false, error: '未找到对应的大纲节点' }
+    const existed = storyNodes.value.find(
+      (n) => n.bookId === b.id && n.sourceOutlineId === outlineId
+    )
+    if (existed) return { ok: false, existed: true, node: existed }
+    const draft = outlineToStoryDraft(outline)
+    const node = addStoryNode({
+      title: draft.title,
+      summary: draft.summary,
+      volumeId: null,
+      sourceOutlineId: outlineId,
+    })
+    if (!node) return { ok: false, error: '创建小说节点失败' }
+    return { ok: true, node }
+  }
+
+  /**
+   * 小说节点 → 大纲节点（根节点）：标题、细纲、重要内容、关联设定整理为大纲补充内容。
+   * 同一小说节点已转换过则返回 existed，不重复创建。
+   */
+  function convertStoryNodeToOutline(nodeId: string): {
+    ok: boolean
+    existed?: boolean
+    outline?: OutlineNode
+    error?: string
+  } {
+    const b = currentBook.value
+    if (!b) return { ok: false, error: '请先打开一本书' }
+    const node = storyNodes.value.find((n) => n.id === nodeId && n.bookId === b.id)
+    if (!node) return { ok: false, error: '未找到对应的小说节点' }
+    const existed = outlines.value.find(
+      (n) => n.bookId === b.id && n.sourceStoryNodeId === nodeId
+    )
+    if (existed) return { ok: false, existed: true, outline: existed }
+    const draft = storyNodeToOutlineDraft(node)
+    const roots = outlines.value.filter((n) => n.parentId === null && n.bookId === b.id)
+    const order = roots.reduce((m, n) => Math.max(m, n.order + 1), 0)
+    const outline: OutlineNode = {
+      id: uid('o'),
+      bookId: b.id,
+      parentId: null,
+      title: draft.title,
+      content: draft.content,
+      order,
+      collapsed: false,
+      colorIndex: order % 6,
+      children: [],
+      sourceStoryNodeId: nodeId,
+    }
+    outlines.value.push(outline)
+    persist(180)
+    return { ok: true, outline }
   }
 
   function addKeyPoint(nodeId: string, text: string, keywords?: string[]): StoryNodeKeyPoint | null {
@@ -1258,26 +1369,34 @@ export const useStore = defineStore('inkforge', () => {
       pomodoro.value = mergePomodoro(d.pomodoro)
       feeSettings.value = mergeFeeSettings(d.feeSettings)
       chapterNumberStyle.value = d.chapterNumberStyle === 'arabic' ? 'arabic' : 'cn'
-      if (!(opts?.remote && isStoryNodesWindow)) {
-        storyNodes.value = (d.storyNodes ?? []).map((n) => {
-          // 旧数据 migration：单选 chapterId → 多选 chapterIds（保留旧字段兼容但不再写回）
-          const raw = { ...n } as StoryNode & { chapterId?: string; chapterIds?: unknown }
-          const legacyId = typeof raw.chapterId === 'string' ? raw.chapterId : ''
-          delete raw.chapterId
-          const ids = Array.isArray(raw.chapterIds)
-            ? raw.chapterIds.filter((x): x is string => typeof x === 'string')
-            : legacyId
-              ? [legacyId]
-              : []
-          const unique = Array.from(new Set(ids))
-          if (unique.length) raw.chapterIds = unique
-          else delete raw.chapterIds
-          return {
-            ...raw,
-            keyPoints: Array.isArray(raw.keyPoints) ? raw.keyPoints : [],
-            links: Array.isArray(raw.links) ? raw.links : [],
-          }
-        })
+      const incomingNodes = (d.storyNodes ?? []).map((n) => {
+        // 旧数据 migration：单选 chapterId → 多选 chapterIds（保留旧字段兼容但不再写回）
+        const raw = { ...n } as StoryNode & { chapterId?: string; chapterIds?: unknown }
+        const legacyId = typeof raw.chapterId === 'string' ? raw.chapterId : ''
+        delete raw.chapterId
+        const ids = Array.isArray(raw.chapterIds)
+          ? raw.chapterIds.filter((x): x is string => typeof x === 'string')
+          : legacyId
+            ? [legacyId]
+            : []
+        const unique = Array.from(new Set(ids))
+        if (unique.length) raw.chapterIds = unique
+        else delete raw.chapterIds
+        return {
+          ...raw,
+          keyPoints: Array.isArray(raw.keyPoints) ? raw.keyPoints : [],
+          links: Array.isArray(raw.links) ? raw.links : [],
+        }
+      })
+      if (opts?.remote && isStoryNodesWindow) {
+        // 小说节点窗口是节点的主要编辑方：远端快照不覆盖本地已有节点，
+        // 只合并其它窗口新建的节点（例如大纲窗口「转为小说节点」）。
+        const localIds = new Set(storyNodes.value.map((n) => n.id))
+        for (const n of incomingNodes) {
+          if (!localIds.has(n.id)) storyNodes.value.push(n)
+        }
+      } else {
+        storyNodes.value = incomingNodes
       }
       lastCloudSyncAt.value = d.lastCloudSyncAt ?? 0
       openTabs.value = (d.openTabs ?? []).filter((id) => books.value.some((b) => b.id === id))
@@ -1362,6 +1481,26 @@ export const useStore = defineStore('inkforge', () => {
         presets.value[0]
       const bytes = await buildBookDocx(book, p)
       const r = await window.inkforge?.exportDocx(bytes, book.title)
+      if (!r) return { ok: false, error: '导出接口不可用' }
+      return r
+    } catch (err) {
+      return { ok: false, error: String(err) }
+    }
+  }
+
+  /** 导出当前书的小说节点细纲为 Word（按卷分组，含重要内容与关联设定）。 */
+  async function exportStoryOutline(): Promise<{
+    ok: boolean
+    canceled?: boolean
+    path?: string
+    error?: string
+  }> {
+    const book = currentBook.value
+    if (!book) return { ok: false, error: '没有打开的书' }
+    if (!bookStoryNodes.value.length) return { ok: false, error: '当前书还没有小说节点，无法导出细纲' }
+    try {
+      const bytes = await buildStoryNodesDocx(book, bookStoryNodes.value)
+      const r = await window.inkforge?.exportDocx(bytes, `${book.title}-细纲`)
       if (!r) return { ok: false, error: '导出接口不可用' }
       return r
     } catch (err) {
@@ -1469,7 +1608,7 @@ export const useStore = defineStore('inkforge', () => {
     snapshotAiPolish, applyChapterPolish,
     snapshotCurrent, chapterHistory, restoreVersion, removeVersion,
     addCharacter, updateCharacter, removeCharacter, addRelation, updateRelation, removeRelation,
-    addStoryNode, updateStoryNode, removeStoryNode, currentVolumeId,
+    addStoryNode, updateStoryNode, removeStoryNode, moveStoryNode, convertOutlineToStoryNode, convertStoryNodeToOutline, currentVolumeId,
     addKeyPoint, updateKeyPoint, removeKeyPoint, setStoryNodeCompleted, markKeyPointsDone,
     addNodeLink, updateNodeLink, removeNodeLink, addNodeWritingMs,
     addOutline, removeOutline, toggleOutline, setAllOutlineCollapsed, updateOutline, reorderOutline, reparentOutline,
@@ -1477,7 +1616,7 @@ export const useStore = defineStore('inkforge', () => {
     allSensitiveWords, addSensitiveWords, removeSensitiveWord, setSensitiveSourceUrls,
     updatePomodoroSettings, recordPomodoro, pomodoroToday, updateFeeSettings,
     rollName, rollNames, setRecentNames, toggleFavorite,
-    hydrate, persist, persistNow, flushPersist, flushPersistSync, applySerialized, exportChapter, exportBook, setSync,
+    hydrate, persist, persistNow, flushPersist, flushPersistSync, applySerialized, exportChapter, exportBook, exportStoryOutline, setSync,
     cloudReady, syncUser, initCloud, cloudSignOut, cloudPushBook, cloudSyncChapter,
   }
 })

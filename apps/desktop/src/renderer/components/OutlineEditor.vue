@@ -59,8 +59,21 @@
           </div>
           <div class="row wrap">
             <button class="btn sm" @click="addChild(selectedNode.id)">+ 添加子节点</button>
+            <button
+              class="btn sm"
+              :class="{ primary: !convertedToStory(selectedNode.id) }"
+              data-action="outline-to-story"
+              title="把该大纲节点的标题与补充内容转为小说节点（细纲带入、默认未分卷）；已转换过的不会重复创建"
+              @click="convertToStory(selectedNode)"
+            >{{ convertedToStory(selectedNode.id) ? '已转为小说节点' : '转为小说节点' }}</button>
             <button class="btn sm danger" @click="removeNode(selectedNode.id)">删除此节点</button>
           </div>
+          <div
+            v-if="convertMsg && convertMsg.id === selectedNode.id"
+            class="ol-convert-msg"
+            :class="{ ok: convertMsg.ok }"
+            data-role="convert-msg"
+          >{{ convertMsg.text }}</div>
         </div>
       </div>
     </template>
@@ -196,8 +209,21 @@
           </div>
           <div class="row wrap">
             <button class="btn sm" @click="addChild(selectedNode.id)">+ 添加子节点</button>
+            <button
+              class="btn sm"
+              :class="{ primary: !convertedToStory(selectedNode.id) }"
+              data-action="outline-to-story"
+              title="把该大纲节点的标题与补充内容转为小说节点（细纲带入、默认未分卷）；已转换过的不会重复创建"
+              @click="convertToStory(selectedNode)"
+            >{{ convertedToStory(selectedNode.id) ? '已转为小说节点' : '转为小说节点' }}</button>
             <button class="btn sm danger" @click="removeNode(selectedNode.id)">删除此节点</button>
           </div>
+          <div
+            v-if="convertMsg && convertMsg.id === selectedNode.id"
+            class="ol-convert-msg"
+            :class="{ ok: convertMsg.ok }"
+            data-role="convert-msg"
+          >{{ convertMsg.text }}</div>
         </div>
         <div v-else class="mm-detail hint" style="padding:20px">
           选择左侧任意节点后，可在此编辑标题与细纲；大纲与思维导图共用同一份数据。
@@ -247,6 +273,30 @@ const layout = computed(() => layoutMindmap(store.bookOutlines, { colWidth: 230,
 const svgW = computed(() => Math.max(layout.value.width, 640))
 const svgH = computed(() => Math.max(layout.value.height, 420))
 const selectedNode = computed(() => store.bookOutlines.find((n) => n.id === selectedId.value) ?? null)
+
+// ---- 大纲节点 → 小说节点（一键互转） ----
+const convertMsg = ref<{ id: string; ok: boolean; text: string } | null>(null)
+function convertedToStory(id: string): boolean {
+  return store.bookStoryNodes.some((n) => n.sourceOutlineId === id)
+}
+function convertToStory(n: OutlineNode) {
+  const r = store.convertOutlineToStoryNode(n.id)
+  if (r.ok) {
+    convertMsg.value = {
+      id: n.id,
+      ok: true,
+      text: `已生成小说节点「${r.node?.title || n.title}」：细纲已带入、默认未分卷；可在「小说节点」窗口继续补充重要内容、选择分卷与关联章节。`,
+    }
+  } else if (r.existed) {
+    convertMsg.value = {
+      id: n.id,
+      ok: false,
+      text: `已存在由该大纲节点生成的小说节点「${r.node?.title || ''}」，未重复创建。可在「小说节点」窗口查看编辑。`,
+    }
+  } else {
+    convertMsg.value = { id: n.id, ok: false, text: r.error || '转换失败' }
+  }
+}
 
 // ---- 思维导图节点内联改名 ----
 const renamingId = ref('')

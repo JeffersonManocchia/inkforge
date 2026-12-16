@@ -153,6 +153,8 @@ export interface OutlineNode {
   collapsed: boolean
   /** 思维导图分支配色索引。 */
   colorIndex: number
+  /** 由哪个小说节点转换而来（避免重复转换；可手动删除后重新转换）。 */
+  sourceStoryNodeId?: ID
   /** 运行时由 buildTree 填充的子节点；序列化时可忽略。 */
   children: OutlineNode[]
 }
@@ -201,6 +203,8 @@ export interface StoryNode {
   chapterIds?: ID[]
   /** @deprecated 旧版单选关联；读取时迁移为 chapterIds，新数据不再写入 */
   chapterId?: ID
+  /** 由哪个大纲节点转换而来（避免重复转换；可手动删除后重新转换）。 */
+  sourceOutlineId?: ID
   plannedWords?: number
   /** 累计写作时长（毫秒） */
   writingMs?: number

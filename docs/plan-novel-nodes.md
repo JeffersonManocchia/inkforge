@@ -118,8 +118,26 @@ export interface StoryNode {
 - **新建命名弹窗**：`onAddVolume` / `onAddChapter` / 顶部 `+章` 不再直接创建，先弹出统一命名弹窗：只填「卷名 / 章节名」（可留空），系统按 `第N卷 ${卷名}` 或 `formatChapterTitle(序号, 编号风格) + ' ' + 章节名` 自动拼接并实时预览；Enter 创建、Esc/取消 不创建；连续空格归一为单个空格。store `addVolume(suffix?)` / `addChapter(volumeId, suffix?)` 新增可选后缀参数。
 - 验证：`vue-tsc` 0 错、构建通过；隔离目录 CDP 17/17（单字插入不重置选区、Enter 提交、Esc 取消、卷/章命名弹窗前缀与预览、留空默认名、顶部 +章、落盘标题与 `chapterNumberStyle`）。
 
-## 8. 第 10 轮修复（2026-12-16）：内联重命名无法改单字 + 新建卷/章命名弹窗
+## 9. 第 12 轮（M3 桌面端落地，2026-12-16）：大纲 ⇄ 小说节点互转 + 卡片拖拽排序 + 细纲导出 Word
 
-- **重命名 bug**：`bindRenameInput` 是函数 ref，每次重新渲染（每次按键）都会被再次调用并执行 `focus()+select()`，导致每个字输入后又被全选、无法改单字。改为 ref 回调只记录元素，聚焦只在打开重命名时执行一次，并把光标放到末尾（不默认全选）；覆盖章节名、卷名、✎ 按钮与双击两种入口。
-- **新建命名弹窗**：`onAddVolume` / `onAddChapter` / 顶部 `+章` 不再直接创建，先弹出统一命名弹窗：只填「卷名 / 章节名」（可留空），系统按 `第N卷 ${卷名}` 或 `formatChapterTitle(序号, 编号风格) + ' ' + 章节名` 自动拼接并实时预览；Enter 创建、Esc/取消 不创建；连续空格归一为单个空格。store `addVolume(suffix?)` / `addChapter(volumeId, suffix?)` 新增可选后缀参数。
-- 验证：`vue-tsc` 0 错、构建通过；隔离目录 CDP 17/17（单字插入不重置选区、Enter 提交、Esc 取消、卷/章命名弹窗前缀与预览、留空默认名、顶部 +章、落盘标题与 `chapterNumberStyle`）。
+> M3 清单中的「跨章节节点核对」已在第 9 轮随多章关联与 AI 分批核对落地（§7.2）；「移动端同步展示」属于 Android 端工作，留在后续阶段。本轮完成桌面端其余三项。
+
+### 9.1 大纲节点 ⇄ 小说节点 一键互转
+- 数据：`OutlineNode.sourceStoryNodeId?: ID`、`StoryNode.sourceOutlineId?: ID`；同一来源只转换一次（再次点击提示已存在、不重复创建；删除来源或目标后可重新转换）。
+- **大纲 → 小说节点**：大纲窗口选中节点 → 详情「转为小说节点」。标题/补充内容分别作为 `StoryNode.title`/`summary`，默认「未分卷」；重要内容不自动臆造，由作者补充。纯函数 `outlineToStoryDraft`（core `outline/storyNodes.ts`）。
+- **小说 → 大纲节点**：小说节点窗口详情头部「转为大纲节点」。生成大纲根节点：标题；补充内容 = 细纲 + `【重要内容】`（`[已写]/[未写]`、关键词）+ `【关联设定】`（类型/名称/备注、伏笔回收状态）+ `【节点信息】`（预计完成日期、预计字数）。纯函数 `storyNodeToOutlineDraft`。
+- **跨窗口同步**：大纲窗口新建小说节点后，节点窗口在远端广播中**合并**「本地不存在的新节点」（保留节点窗口本地编辑不被旧快照覆盖；`applySerialized`）；节点窗口转出的大纲节点通过广播实时出现在大纲窗口。
+- 界面：按钮旁附 `data-role="convert-msg"` 提示（成功绿色/已存在灰色），说明带入内容与后续入口；`convertedToStory()` 控制按钮文案「已转为小说节点 / 转为小说节点」。
+
+### 9.2 节点卡片拖拽排序（跨卷二次确认）
+- 左侧卡片按住拖动超过 5px 进入拖拽（window pointermove/pointerup）；同卷内直接重排并落盘 order；目标卡片上/下半部显示插入指示线（`.drop-before/.drop-after`）。
+- 拖到其它卷（含「未分卷」）：先弹应用内确认框（节点名、源卷、目标卷、插入位置），取消不改任何数据；确认后 `store.moveStoryNode(dragId, targetId, pos)` 修改 `volumeId`（未分卷则删除该字段）、重排目标卷组与原卷组 order。
+- 拖动结束后 350ms 内抑制 click，避免误选中；同卷提示「已调整节点顺序」，跨卷提示「已将节点「X」移动到「Y」」；空卷分组不再显示。筛选状态下也可拖动（重排基于整卷全部节点）。
+
+### 9.3 导出细纲为 Word
+- core `format/exporter.ts` 新增 `buildStoryNodesDocx(book, nodes, options?)`：封面（`书名 · 细纲`、作者、导出时间与节点数）→ 按卷分组（含「未分卷」）→ 每节点：标题、元信息（状态/完成度/重要内容数/预计完成/关联章节标题/预计字数）、重要内容清单、细纲（逐行）、关联设定。
+- 节点窗口左侧「导出细纲 Word」按钮 → `store.exportStoryOutline()` → 现有 `export:save-docx`（文件名 `${书名}-细纲.docx`，取消保存不报错；无节点时 alert）；成功/失败在窗口顶部提示。
+
+### 9.4 验证
+- core 单测 **66/66**（新增 `outlineToStoryDraft`、`storyNodeToOutlineDraft`、`buildStoryNodesDocx` 测试）；`vue-tsc` 0 错；`electron-vite build` 通过。
+- 隔离目录 CDP **29/29**：大纲→小说节点转换提示/按钮态/不重复/落盘 sourceOutlineId；节点窗口合并其它窗口新建的节点；小说节点→大纲节点内容整理与落盘；大纲窗口收到广播实时出现新节点（4 行）；同卷拖拽换序落盘；跨卷拖拽弹确认→取消不变→确认后 volumeId 移除、分组与 order 重排；导出 `测试书-细纲.docx`（10,313 字节，解压校验含书名、卷名、节点标题、重要内容、关联章节、伏笔/人物、未分卷）。截图核对：大纲转换提示、节点窗口拖拽前/后、跨卷确认模态、导出成功提示。真实 `apps/desktop/drafts/autosave.json` 未被测试触碰（书为「我的新书 / 新书1」）。

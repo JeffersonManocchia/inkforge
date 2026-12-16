@@ -1132,3 +1132,26 @@ body.is-resizing { user-select: none !important; }
 .proof-accept { min-width: 74px; }
 .proof-dismiss { min-width: 68px; color: var(--text-dim); }
 .proof-foot { margin-top: 10px; font-size: 11px; line-height: 1.6; }
+
+/* ============================================================
+   第 12 轮（M3）：大纲 ⇄ 小说节点互转 / 卡片拖拽排序 / 导出细纲 Word
+   ============================================================ */
+.sn-export-row { gap: 8px; margin-bottom: 6px; align-items: center; flex-wrap: wrap; }
+.sn-export-row .hint { font-size: 10.5px; line-height: 1.4; flex: 1; min-width: 96px; }
+.sn-drag-hint { font-size: 10.5px; line-height: 1.5; margin-bottom: 8px; }
+.sn-card { position: relative; user-select: none; touch-action: none; }
+.sn-card.dragging { opacity: .45; cursor: grabbing; }
+.sn-card.drop-before::before,
+.sn-card.drop-after::after {
+  content: ''; position: absolute; left: 0; right: 0; height: 2px; border-radius: 2px;
+  background: var(--accent); pointer-events: none;
+}
+.sn-card.drop-before::before { top: -5px; }
+.sn-card.drop-after::after { bottom: -5px; }
+.sn-move-confirm { width: 470px; }
+.sn-move-text { margin-top: 8px; line-height: 1.85; font-size: 12.5px; }
+.ol-convert-msg {
+  margin-top: 10px; padding: 7px 10px; border-radius: 7px; font-size: 12px; line-height: 1.7;
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+}
+.ol-convert-msg.ok { border-color: var(--success); color: var(--success); }

@@ -20,6 +20,18 @@
         </div>
       </div>
 
+      <div class="row sn-export-row">
+        <button
+          class="btn sm"
+          data-action="export-outline-word"
+          :disabled="exporting || !nodes.length"
+          title="把当前书的全部小说节点细纲按卷分组导出为 Word 文档（含重要内容、细纲与关联设定）"
+          @click="doExportOutline"
+        >{{ exporting ? '正在导出…' : '导出细纲 Word' }}</button>
+        <span class="hint">按卷分组 · 含重要内容与关联设定</span>
+      </div>
+      <div class="hint sn-drag-hint">按住左侧卡片可拖动排序；跨卷移动会弹出二次确认。</div>
+
       <div class="sn-filters">
         <button
           v-for="f in filters"
@@ -37,8 +49,16 @@
             v-for="n in g.nodes"
             :key="n.id"
             class="sn-card"
-            :class="{ active: n.id === selectedId, done: progressOf(n).completed }"
-            @click="selectedId = n.id"
+            :class="{
+              active: n.id === selectedId,
+              done: progressOf(n).completed,
+              dragging: dragCard.active && dragCard.id === n.id,
+              'drop-before': dragCard.active && dragCard.overId === n.id && dragCard.pos === 'before',
+              'drop-after': dragCard.active && dragCard.overId === n.id && dragCard.pos === 'after',
+            }"
+            :data-node-id="n.id"
+            @click="onCardClick(n)"
+            @pointerdown="onCardPointerDown($event, n)"
           >
             <div class="row">
               <span class="sn-dot" :class="statusOf(n)"></span>
@@ -74,6 +94,12 @@
             :value="current.title"
             @change="onTitle"
           />
+          <button
+            class="btn sm"
+            data-action="story-to-outline"
+            title="把该小说节点的标题、细纲、重要内容与关联设定转为大纲根节点；已转换过的不重复创建"
+            @click="convertToOutline"
+          >转为大纲节点</button>
           <button class="btn sm danger" @click="confirmRemove">删除节点</button>
         </div>
 
@@ -360,6 +386,22 @@
         左侧选择一个节点查看/编辑，或点击「+ 新节点」开始拆分细纲。
       </div>
     </section>
+
+    <div v-if="pendingMove" class="modal-mask sn-move-mask" @click.self="pendingMove = null">
+      <div class="modal sn-move-confirm" data-role="move-confirm">
+        <div class="sec-title" style="margin-top: 0">跨卷移动确认</div>
+        <div class="hint sn-move-text">
+          将节点「{{ pendingMove.title }}」从「{{ pendingMove.from }}」移动到「{{ pendingMove.to }}」{{
+            pendingMove.pos === 'before' ? '中目标节点之前' : '中目标节点之后'
+          }}。<br />
+          该节点的分卷归属会一起变更，之后可随时再改回。
+        </div>
+        <div class="row" style="justify-content: flex-end; gap: 8px; margin-top: 14px">
+          <button class="btn sm" data-action="move-cancel" @click="pendingMove = null">取消</button>
+          <button class="btn sm primary" data-action="move-confirm" @click="confirmMove">确认移动</button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -946,6 +988,134 @@ function toggleTimer() {
   say('开始为此节点计时写作')
 }
 
+// ---- 导出细纲为 Word ----
+const exporting = ref(false)
+async function doExportOutline() {
+  if (exporting.value) return
+  if (!nodes.value.length) {
+    window.alert('还没有小说节点，无法导出细纲。')
+    return
+  }
+  exporting.value = true
+  try {
+    const r = await store.exportStoryOutline()
+    if (r.ok) say(`已导出细纲 Word：${r.path || ''}`)
+    else if (!r.canceled) window.alert(`导出细纲失败：${r.error || '未知错误'}`)
+  } finally {
+    exporting.value = false
+  }
+}
+
+// ---- 小说节点 → 大纲节点（一键互转） ----
+function convertToOutline() {
+  const n = current.value
+  if (!n) return
+  const r = store.convertStoryNodeToOutline(n.id)
+  if (r.ok) {
+    say(
+      `已转为大纲节点「${r.outline?.title || n.title}」（标题、细纲、重要内容与关联设定已带入），可在「大纲」窗口查看编辑。`
+    )
+  } else if (r.existed) {
+    say(`已存在由该节点生成的大纲节点「${r.outline?.title || ''}」，未重复创建。`)
+  } else {
+    say(r.error || '转换失败')
+  }
+}
+
+// ---- 节点卡片拖拽排序（同卷直接重排；跨卷弹出二次确认） ----
+interface PendingMove {
+  dragId: string
+  targetId: string
+  pos: 'before' | 'after'
+  title: string
+  from: string
+  to: string
+}
+const pendingMove = ref<PendingMove | null>(null)
+const dragCard = reactive<{
+  id: string
+  active: boolean
+  startX: number
+  startY: number
+  overId: string
+  pos: 'before' | 'after'
+}>({ id: '', active: false, startX: 0, startY: 0, overId: '', pos: 'before' })
+let suppressCardClickUntil = 0
+
+function onCardClick(n: StoryNode) {
+  if (Date.now() < suppressCardClickUntil) return
+  selectedId.value = n.id
+}
+function onCardPointerDown(e: PointerEvent, n: StoryNode) {
+  if (e.button !== 0) return
+  dragCard.id = n.id
+  dragCard.active = false
+  dragCard.startX = e.clientX
+  dragCard.startY = e.clientY
+  dragCard.overId = ''
+  dragCard.pos = 'before'
+}
+function findCardAt(x: number, y: number): { id: string; rect: DOMRect } | null {
+  const el = document.elementFromPoint(x, y) as HTMLElement | null
+  const card = el?.closest?.('.sn-card') as HTMLElement | null
+  if (!card) return null
+  const id = card.getAttribute('data-node-id') || ''
+  if (!id) return null
+  return { id, rect: card.getBoundingClientRect() }
+}
+function onCardPointerMove(e: PointerEvent) {
+  if (!dragCard.id) return
+  if (!dragCard.active) {
+    if (Math.hypot(e.clientX - dragCard.startX, e.clientY - dragCard.startY) < 5) return
+    dragCard.active = true
+  }
+  const hit = findCardAt(e.clientX, e.clientY)
+  if (!hit || hit.id === dragCard.id) {
+    dragCard.overId = ''
+    return
+  }
+  dragCard.overId = hit.id
+  dragCard.pos = e.clientY < hit.rect.top + hit.rect.height / 2 ? 'before' : 'after'
+}
+function onCardPointerUp() {
+  if (!dragCard.id) return
+  const wasActive = dragCard.active
+  const dragId = dragCard.id
+  const overId = dragCard.overId
+  const pos = dragCard.pos
+  dragCard.id = ''
+  dragCard.active = false
+  dragCard.overId = ''
+  if (!wasActive) return
+  suppressCardClickUntil = Date.now() + 350
+  if (!overId || overId === dragId) return
+  const drag = nodes.value.find((n) => n.id === dragId)
+  const target = nodes.value.find((n) => n.id === overId)
+  if (!drag || !target) return
+  const volKey = (n: StoryNode) => (n.volumeId && volumes.value.some((v) => v.id === n.volumeId) ? n.volumeId : '')
+  const volTitle = (vid: string) => volumes.value.find((v) => v.id === vid)?.title || '未分卷'
+  if (volKey(drag) !== volKey(target)) {
+    pendingMove.value = {
+      dragId,
+      targetId: overId,
+      pos,
+      title: drag.title || '未命名节点',
+      from: volTitle(volKey(drag)),
+      to: volTitle(volKey(target)),
+    }
+    return
+  }
+  if (store.moveStoryNode(dragId, overId, pos)) say('已调整节点顺序')
+}
+function confirmMove() {
+  const m = pendingMove.value
+  pendingMove.value = null
+  if (!m) return
+  if (store.moveStoryNode(m.dragId, m.targetId, m.pos)) {
+    say(`已将节点「${m.title}」移动到「${m.to}」`)
+  }
+}
+
 // ---- 选择与列表同步 ----
 function syncSelection() {
   const list = sortedList(nodes.value)
@@ -962,6 +1132,7 @@ watch(
   () => store.currentBookId,
   () => {
     selectedId.value = ''
+    pendingMove.value = null
     syncSelection()
   }
 )
@@ -997,6 +1168,9 @@ function beforeUnloadFlush() {
 onMounted(() => {
   syncSelection()
   window.addEventListener('keydown', onKeyDown)
+  window.addEventListener('pointermove', onCardPointerMove)
+  window.addEventListener('pointerup', onCardPointerUp)
+  window.addEventListener('pointercancel', onCardPointerUp)
   window.addEventListener('beforeunload', beforeUnloadFlush)
   tickInt = setInterval(() => {
     nowTick.value = Date.now()
@@ -1010,6 +1184,9 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  window.removeEventListener('pointermove', onCardPointerMove)
+  window.removeEventListener('pointerup', onCardPointerUp)
+  window.removeEventListener('pointercancel', onCardPointerUp)
   window.removeEventListener('beforeunload', beforeUnloadFlush)
   if (tickInt) clearInterval(tickInt)
   if (noticeTimer) clearTimeout(noticeTimer)

@@ -158,3 +158,33 @@
 | DeepSeek V4.1-Flash 自付 | ≈ ¥0.3–3 | 用量放大 10 倍也仅约 ¥3–30/月 |
 
 **风险提示**：免费小模型语义判断略弱（预期 70%–88%，仍靠「证据必须是正文子串 + 人工采纳」兜底）；正文会发送给所选厂商，隐私条款以各家为准。
+
+## 8. 额度查询 API 集成（2026-12-16 已实现，只读）
+
+作者要求「只做余额查询，方便观察剩余额度」。已新增独立窗口「AI 服务与额度」（主界面右侧工具栏 → 辅助 → **AI额度**）。只发送只读 GET，不调用模型、不产生推理费用。
+
+### 8.1 各厂商余额查询能力（2026-12 核对）
+
+| 厂商 | 余额查询 API | 返回字段 / 口径 | 应用内处理 |
+|---|---|---|---|
+| DeepSeek | `GET https://api.deepseek.com/user/balance` | `total_balance` / `granted_balance` / `topped_up_balance`（CNY、USD） | ✅ 可查：总余额 + 赠金 + 充值 |
+| 硅基流动 | `GET https://api.siliconflow.cn/v1/user/info` | `data.totalBalance` / `chargeBalance` / `balance`（CNY） | ✅ 可查：总余额（含赠金）+ 充值 + 可用 |
+| Kimi（月之暗面） | `GET https://api.moonshot.cn/v1/users/me/balance` | `available_balance` / `voucher_balance` / `cash_balance`（CNY） | ✅ 可查：可用余额 + 代金券 + 现金 |
+| OpenRouter | `GET https://openrouter.ai/api/v1/credits` | `total_credits` − `total_usage`（USD） | ✅ 可查：剩余授信 + 已购 + 已用 |
+| 智谱 GLM | 无公开的个人余额查询接口，仅控制台「财务中心」 | — | ❌ 显示「仅控制台查看」+ 打开控制台按钮 |
+| 阿里云百炼（通义千问） | 无 API Key 级余额端点；免费额度按模型在控制台「模型用量 / 免费额度」查看（阿里云账号体系） | — | ❌ 同上 |
+| 火山方舟 / 讯飞 / 百度千帆 | 需云账号 AK/SK 的账单 API（火山 `QueryBalanceAcct` 等）或仅控制台，首版未接 | — | 未列入首批预设 |
+| 本机 Ollama / 自定义 | 本地无额度概念 / 无统一余额端点 | — | ❌ 说明文字；自定义端点请直接选对应内置预设 |
+
+### 8.2 实现要点
+
+- **接口推导**：相对端点（`/user/balance`、`/v1/user/info`、`/v1/users/me/balance`）取当前 Base URL 的 `origin` 拼接；OpenRouter 固定官方地址。把 Base URL 指向镜像/代理/本地 mock 时查询也走同一站点。
+- **只读且容错**：主进程 `fetch` GET，超时 10 秒；401 / 403 / 404 / 429 / 5xx 翻译成中文可操作提示，并附厂商返回的原始 `message`；网络失败提示检查网络 / 代理 / Base URL。查询按钮在未配置 Key 时禁用；保存 Key 后自动查询一次。
+- **多厂商视图**：左侧 8 家预设按「0 元优先」排序（智谱 → 硅基流动 → DeepSeek → 百炼 → Kimi → OpenRouter → 自定义 → Ollama），显示已配置状态与最近余额；顶部「刷新全部额度」串行查询所有已配置且支持查询的厂商并汇总成功/失败数。
+- **本地缓存**：最近结果存窗口 `localStorage`（`inkforge.ai.quota.v1`），重开窗口先展示上次结果再自动刷新；清除 Key 同时清掉该家缓存。
+- **安全边界**：Key 只存本机 `userData/ai/config.json`（自动化隔离目录为 `INKFORGE_DATA_DIR/ai/config.json`）；渲染进程只拿到 `hasKey + 脱敏 Key（前 3 后 4）`，明文 Key 不下发渲染进程，不进入草稿 JSON、不随云同步/导出。
+- **外链白名单**：申请 Key / 控制台按钮经 `app:open-external` 仅允许 `http/https` 打开系统浏览器。
+- **代码位置**：预设与纯解析器 `packages/core/src/ai/providers.ts`、`packages/core/src/ai/quota.ts`（单测 `quota.test.ts`）；主进程 `apps/desktop/electron/ai.ts`（IPC：`ai:get-config` / `ai:save-provider` / `ai:query-quota` / `app:open-external`）；窗口 `apps/desktop/src/renderer/components/AiQuotaWindow.vue`。
+- **口径提醒**：有余额接口的厂商显示的是**账户余额 / 授信**；免费额度（百炼每模型 100 万、智谱资源包、硅基代金券有效期等）是另一套口径，仍需以控制台为准。
+
+> 后续 M2「AI 核对」将复用同一套配置（`aiGetConfig` / `aiSaveProvider`）与主进程代理：默认走各家免费档，失败降级 M1 本地关键词检测。

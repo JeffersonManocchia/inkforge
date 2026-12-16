@@ -11,6 +11,7 @@ import {
 import { writeFile, readFile, mkdir, rename } from 'node:fs/promises'
 import { existsSync, mkdirSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { registerAiIpc } from './ai'
 
 let mainWindow: BrowserWindow | null = null
 const childWindows = new Map<string, BrowserWindow>()
@@ -23,6 +24,11 @@ if (process.env.INKFORGE_DEBUG_PORT) {
 }
 if (process.env.INKFORGE_DISABLE_GPU === '1') {
   app.disableHardwareAcceleration()
+}
+// 隔离数据目录（便携模式 / 自动化测试）：连 Chromium 的 userData 也挪到同一目录下，
+// 避免与本机已打开实例争用缓存锁，也保证测试不触碰真实用户数据。
+if (process.env.INKFORGE_DATA_DIR) {
+  app.setPath('userData', join(process.env.INKFORGE_DATA_DIR, 'userdata'))
 }
 
 /**
@@ -105,7 +111,7 @@ function createWindow(): BrowserWindow {
         type: 'warning',
         title: '墨铸 · 提示',
         message: '还有工作台窗口未关闭',
-        detail: '请先关闭大纲 / 思维导图 / 人物 / 取名器 / 灵感随笔 / 小说节点等独立窗口，再关闭主窗口。',
+        detail: '请先关闭大纲 / 思维导图 / 人物 / 取名器 / 灵感随笔 / 小说节点 / AI 额度等独立窗口，再关闭主窗口。',
         buttons: ['知道了'],
         noLink: true,
       })
@@ -137,6 +143,7 @@ const WINDOW_SPECS: Record<string, ChildWindowSpec> = {
   names: { title: '墨铸 · 取名器', width: 1120, height: 840, minWidth: 860, minHeight: 620 },
   notes: { title: '墨铸 · 灵感随笔', width: 1080, height: 800, minWidth: 820, minHeight: 560 },
   storynodes: { title: '墨铸 · 小说节点', width: 1240, height: 840, minWidth: 940, minHeight: 600 },
+  ai: { title: '墨铸 · AI 服务与额度', width: 1120, height: 820, minWidth: 900, minHeight: 620 },
 }
 
 function openChildWindow(kind: string, theme: string): { ok: boolean; focused?: boolean } {
@@ -237,6 +244,7 @@ function setupMenu(): void {
 }
 
 app.whenReady().then(() => {
+  registerAiIpc()
   setupMenu()
   createWindow()
   app.on('activate', () => {

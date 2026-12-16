@@ -24,6 +24,17 @@ const api = {
   quitNow: () => ipcRenderer.invoke('app:quit-now'),
   /** 主进程代取远程文本（敏感词词库在线更新）。 */
   fetchText: (url: string) => ipcRenderer.invoke('net:fetch-text', url),
+  /** AI 服务配置（主进程持有 Key，这里只返回脱敏状态）。 */
+  aiGetConfig: () => ipcRenderer.invoke('ai:get-config'),
+  /** 保存某家厂商的 Key / Base URL / 模型；未传入的字段保持原值。 */
+  aiSaveProvider: (
+    providerId: string,
+    patch: { apiKey?: string | null; baseUrl?: string; model?: string }
+  ) => ipcRenderer.invoke('ai:save-provider', providerId, patch),
+  /** 查询某家厂商的剩余额度（只读 GET，不触发推理与扣费）。 */
+  aiQueryQuota: (providerId: string) => ipcRenderer.invoke('ai:query-quota', providerId),
+  /** 用系统浏览器打开 http/https 链接（申请 Key、查看额度控制台）。 */
+  openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
   /** 独立窗口把选中细纲插入主窗口正文光标处。 */
   insertIntoMainEditor: (text: string) => ipcRenderer.send('editor:insert-text', text),
   /** 主窗口接收来自独立窗口的插入文本。 */

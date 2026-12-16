@@ -749,3 +749,83 @@ body.is-resizing { user-select: none !important; }
   .sn-side { width: 268px; flex-basis: 268px; }
   .sn-form-grid { grid-template-columns: 1fr; }
 }
+
+/* ============================================================
+   第 7 轮新增：AI 服务与额度窗口（BYOK 只读额度查询）
+   ============================================================ */
+.ai-window { height: 100%; display: flex; min-height: 0; background: var(--bg); color: var(--text); }
+.ai-side {
+  width: 310px; flex: 0 0 310px; display: flex; flex-direction: column; gap: 8px; min-height: 0;
+  border-right: 1px solid var(--border); background: var(--panel); padding: 12px;
+}
+.ai-side-tip { line-height: 1.6; }
+.ai-provider-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding-right: 2px; }
+.ai-provider {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 8px 10px; cursor: pointer; transition: border-color .15s, background .15s;
+}
+.ai-provider:hover { border-color: var(--accent); }
+.ai-provider.active { border-color: var(--accent); background: var(--accent-soft); }
+.ai-provider b { font-size: 13px; }
+.ai-provider-quota { display: flex; align-items: baseline; gap: 5px; flex-wrap: wrap; min-height: 19px; margin-top: 4px; }
+.ai-mini-total { font-size: 15px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.ai-tag {
+  font-size: 10px; line-height: 1.5; padding: 1px 6px; border-radius: 9px; white-space: nowrap;
+  border: 1px solid var(--border); color: var(--text-dim); font-weight: 400;
+}
+.ai-tag.ok { border-color: var(--accent); color: var(--accent); background: var(--panel); }
+.ai-err-mini { font-size: 11px; color: var(--danger); }
+
+.ai-main { flex: 1; min-width: 0; overflow-y: auto; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.ai-head { display: flex; align-items: flex-start; gap: 12px; }
+.ai-head > div:first-child { flex: 1; min-width: 0; }
+.ai-head h2 { margin: 0 0 4px; font-size: 18px; line-height: 1.4; }
+.ai-head h2 .ai-tag { margin-left: 6px; vertical-align: 2px; }
+.ai-head .hint { line-height: 1.65; }
+.ai-head .row { flex: 0 0 auto; }
+
+.ai-card {
+  border: 1px solid var(--border); border-radius: 10px; background: var(--panel);
+  padding: 14px; display: flex; flex-direction: column; gap: 9px;
+}
+.ai-quota-card { gap: 10px; }
+.ai-quota-result { display: flex; flex-direction: column; gap: 8px; }
+.ai-total { font-size: 34px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1.15; }
+.ai-total-unit { font-size: 12px; font-weight: 400; color: var(--text-dim); margin-left: 8px; }
+.ai-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.ai-item {
+  border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 3px;
+}
+.ai-item b { font-size: 15px; font-variant-numeric: tabular-nums; }
+.ai-error {
+  border: 1px solid var(--danger); color: var(--danger); border-radius: 8px;
+  padding: 9px 10px; font-size: 12px; line-height: 1.65; word-break: break-word;
+  background: var(--panel-2);
+}
+.ai-note { font-size: 12px; color: var(--text-dim); line-height: 1.75; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+
+.ai-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.7; color: var(--text-dim); }
+.ai-link {
+  border: none; background: transparent; padding: 0; margin: 0; cursor: pointer;
+  color: var(--accent); font-size: 12px; text-decoration: underline; text-underline-offset: 2px;
+}
+.ai-link:hover { opacity: .8; }
+.ai-key-saved { color: var(--accent); font-size: 11px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.ai-config-row { align-items: flex-start; gap: 10px; }
+.ai-config-row .field { margin-bottom: 0; }
+.ai-save-msg { margin-left: 4px; }
+.ai-save-msg.err { color: var(--danger); }
+.ai-foot { font-size: 11px; color: var(--text-dim); line-height: 1.75; padding: 0 2px 4px; }
+
+/* 按钮不换行；Key 输入框吃掉剩余宽度，避免「保存 Key / 清除」被挤成两行 */
+.ai-window .btn { flex: 0 0 auto; white-space: nowrap; }
+.ai-card .field > .row > input { flex: 1 1 auto; min-width: 0; width: auto; }
+.ai-side .row > .btn { flex: 0 0 auto; }
+.ai-side .row > .hint { min-width: 0; }
+
+@media (max-width: 1000px) {
+  .ai-side { width: 250px; flex-basis: 250px; }
+  .ai-config-row { flex-wrap: wrap; }
+  .ai-config-row .field { flex: 1 1 100% !important; }
+}

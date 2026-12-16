@@ -187,6 +187,9 @@
                   <button class="rt-btn" title="强制锁定（字数/时长）" @click="lockOpen = true">
                     <span class="rt-ico">锁</span><span class="rt-txt">锁定</span>
                   </button>
+                  <button class="rt-btn" title="AI 服务与额度查询（独立窗口；BYOK，只看余额不扣费）" @click="openWindow('ai')">
+                    <span class="rt-ico">◈</span><span class="rt-txt">AI额度</span>
+                  </button>
                 </div>
                 <div class="rt-group">
                   <span class="rt-group-label">输出</span>
@@ -1068,7 +1071,7 @@ const storyPreview = computed(() => {
   }
 })
 
-async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names' | 'notes' | 'storynodes') {
+async function openWindow(kind: 'outline' | 'mindmap' | 'characters' | 'names' | 'notes' | 'storynodes' | 'ai') {
   await store.flushPersist()
   await window.inkforge?.openWindow(kind, theme.value)
 }

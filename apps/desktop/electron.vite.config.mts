@@ -4,13 +4,14 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // @inkforge/core 是 ESM 包，打进主进程 bundle，避免 CJS require(ESM) 失败
+    plugins: [externalizeDepsPlugin({ exclude: ['@inkforge/core'] })],
     build: {
       rollupOptions: { input: resolve('electron/main.ts') },
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: ['@inkforge/core'] })],
     build: {
       rollupOptions: { input: resolve('electron/preload.ts') },
     },

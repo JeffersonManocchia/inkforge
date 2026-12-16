@@ -21,6 +21,7 @@
       <CharacterWorkspace v-else-if="kind === 'characters'" />
       <InspirationWindow v-else-if="kind === 'notes'" />
       <StoryNodesWindow v-else-if="kind === 'storynodes'" />
+      <AiQuotaWindow v-else-if="kind === 'ai'" />
       <div v-else class="names-window">
         <NameGenerator wide />
       </div>
@@ -37,6 +38,7 @@ import CharacterWorkspace from './components/CharacterWorkspace.vue'
 import NameGenerator from './components/NameGenerator.vue'
 import InspirationWindow from './components/InspirationWindow.vue'
 import StoryNodesWindow from './components/StoryNodesWindow.vue'
+import AiQuotaWindow from './components/AiQuotaWindow.vue'
 
 type Theme = 'light' | 'night' | 'eye' | 'paper'
 const params = new URLSearchParams(window.location.search)
@@ -62,6 +64,8 @@ const title = computed(() => {
       return '灵感随笔'
     case 'storynodes':
       return '小说节点'
+    case 'ai':
+      return 'AI 服务与额度'
     default:
       return '独立窗口'
   }

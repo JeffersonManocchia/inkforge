@@ -48,7 +48,11 @@ const api = {
     messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
     temperature?: number
     maxTokens?: number
+    /** 可选请求 ID：窗口关闭时用 aiChatAbort 取消进行中的请求 */
+    requestId?: string
   }) => ipcRenderer.invoke('ai:chat', req),
+  /** 取消进行中的 AI 请求（如关闭续写窗口时释放免费模型并发）。 */
+  aiChatAbort: (requestId: string) => ipcRenderer.invoke('ai:chat-abort', requestId),
   /** 用系统浏览器打开 http/https 链接（申请 Key、查看额度控制台）。 */
   openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
   /** 独立窗口把选中细纲插入主窗口正文光标处。 */

@@ -7,6 +7,7 @@ import {
   applyLayout,
   applyLayoutRich,
   hasInlineFormat,
+  plainToHtml,
   countChineseWords,
   contentHash,
   buildChapterDocx,
@@ -721,15 +722,16 @@ export const useStore = defineStore('inkforge', () => {
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
   )
 
-  function addInspiration(title = '', content = ''): InspirationNote | null {
+  function addInspiration(title = '', content = '', tags: string[] = []): InspirationNote | null {
     if (!currentBookId.value) return null
     const now = Date.now()
+    const cleanTags = Array.from(new Set(tags.map((t) => t.trim()).filter(Boolean))).slice(0, 8)
     const n: InspirationNote = {
       id: uid('n'),
       bookId: currentBookId.value,
       title,
       content,
-      tags: [],
+      tags: cleanTags,
       pinned: false,
       createdAt: now,
       updatedAt: now,
@@ -1258,6 +1260,102 @@ export const useStore = defineStore('inkforge', () => {
     return { ok: true, copyTitle }
   }
 
+  // ------------------------------------------------------------------ AI 续写（确认追加 / 未确认保存副本）
+
+  interface LocatedChapter {
+    book: Book
+    volume: Volume
+    chapter: Chapter
+    index: number
+  }
+
+  /** 跨书定位章节：续写的确认/保存副本以弹窗打开时的章节为准，不依赖当前选中的书或章节。 */
+  function locateChapter(chapterId: string): LocatedChapter | null {
+    for (const book of books.value) {
+      for (const volume of book.volumes) {
+        const index = volume.chapters.findIndex((c) => c.id === chapterId)
+        if (index >= 0) return { book, volume, chapter: volume.chapters[index], index }
+      }
+    }
+    return null
+  }
+
+  /** 把续写文本接在原文末尾（各自规范化换行与首尾空白；原文为空时只保留续写）。 */
+  function appendContinueText(base: string, continued: string): string {
+    const b = (base || '').replace(/\r\n?/g, '\n').trimEnd()
+    const c = (continued || '').replace(/\r\n?/g, '\n').trim()
+    if (!c) return b
+    return b ? `${b}\n${c}` : c
+  }
+
+  /** 给带行内格式的章节 HTML 末尾追加续写段落（保留原有格式；逐行转义后以 <br> 连接）。 */
+  function appendContinueHtml(html: string, continued: string): string {
+    const text = (continued || '').replace(/\r\n?/g, '\n').trim()
+    if (!text) return html
+    return `${html}${html ? '<br>' : ''}${plainToHtml(text)}`
+  }
+
+  /**
+   * 确认 AI 续写：把续写追加到指定章节正文末尾，原内容不动。
+   * 追加前把原稿存入时光机（「AI 续写前」）；章节若带富文本格式，同步追加 HTML 段落。
+   */
+  function applyChapterContinue(
+    chapterId: string,
+    continued: string
+  ): { ok: boolean; error?: string; appendedChars?: number; totalChars?: number } {
+    const hit = locateChapter(chapterId)
+    if (!hit) return { ok: false, error: '找不到对应章节（可能已被删除），无法追加；可先关闭窗口保存为副本' }
+    const cont = (continued || '').replace(/\r\n?/g, '\n').trim()
+    if (!cont) return { ok: false, error: '续写内容为空，无法追加' }
+    const c = hit.chapter
+    const cur = (c.content || '').replace(/\r\n?/g, '\n').trimEnd()
+    const next = appendContinueText(cur, cont)
+    if (!next || next === cur) return { ok: false, error: '续写内容为空，无法追加' }
+    pushVersion(c, 'AI 续写前')
+    if (c.contentHtml) c.contentHtml = appendContinueHtml(c.contentHtml, cont)
+    c.content = next
+    c.updatedAt = Date.now()
+    c.rev += 1
+    c.hash = contentHash(next)
+    hit.book.updatedAt = Date.now()
+    persist(120)
+    return { ok: true, appendedChars: cont.length, totalChars: next.length }
+  }
+
+  /**
+   * 关闭续写窗口（未确认追加）时保存副本：
+   * 在同卷原章节之后新增「原标题（AI续写）」章节，内容为 原文 + 当前续写；不改动原章节。
+   */
+  function saveContinueCopy(
+    chapterId: string,
+    continued: string
+  ): { ok: boolean; error?: string; title?: string; copyId?: string } {
+    const hit = locateChapter(chapterId)
+    if (!hit) return { ok: false, error: '找不到对应章节（可能已被删除），无法保存续写副本' }
+    const cont = (continued || '').replace(/\r\n?/g, '\n').trim()
+    if (!cont) return { ok: false, error: '没有可保存的续写内容' }
+    const c = hit.chapter
+    const vol = hit.volume
+    const base = `${c.title}（AI续写）`
+    let title = base
+    let n = 2
+    while (vol.chapters.some((x) => x.title === title)) title = `${base} ${n++}`
+    const copy = makeChapter(title, vol.id, hit.index + 1)
+    const merged = appendContinueText(c.content, cont)
+    copy.content = merged
+    if (c.contentHtml) copy.contentHtml = appendContinueHtml(c.contentHtml, cont)
+    copy.updatedAt = Date.now()
+    copy.rev = 1
+    copy.hash = contentHash(merged)
+    vol.chapters.splice(hit.index + 1, 0, copy)
+    vol.chapters.forEach((ch, i) => {
+      ch.order = i
+    })
+    hit.book.updatedAt = Date.now()
+    persist(120)
+    return { ok: true, title, copyId: copy.id }
+  }
+
   // ------------------------------------------------------------------ 序列化 / 自动保存
 
   function serialize(): ProjectData {
@@ -1628,7 +1726,7 @@ export const useStore = defineStore('inkforge', () => {
     ensureCurrent, createBook, openBook, closeBookTab, updateBook, deleteBook,
     addVolume, renameVolume, addChapter, renameChapter, deleteChapter, setChapterNumberStyle,
     findChapter, updateContent, formatCurrent, addPreset,
-    snapshotAiPolish, applyChapterPolish,
+    snapshotAiPolish, applyChapterPolish, applyChapterContinue, saveContinueCopy,
     snapshotCurrent, chapterHistory, restoreVersion, removeVersion,
     addCharacter, updateCharacter, removeCharacter, addRelation, updateRelation, removeRelation,
     addStoryNode, updateStoryNode, removeStoryNode, moveStoryNode, convertOutlineToStoryNode, convertStoryNodeToOutline, currentVolumeId,

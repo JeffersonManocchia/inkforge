@@ -152,7 +152,8 @@ inkforge/
 | [`docs/ai-features-plan-cost.md`](docs/ai-features-plan-cost.md) | AI 能力技术与费用评估（节点核对 / 全章与选区润色 / AI 续写 / AI 取名 / 灵感随笔归纳串联） |
 | [`docs/ai-continue.md`](docs/ai-continue.md) | AI 续写（卡文辅助）：方案取舍、确认窗口流程、上下文截取与安全边界、验证结果 |
 | [`docs/inspiration-ai-digest.md`](docs/inspiration-ai-digest.md) | 灵感随笔 AI 归纳与串联（MVP）：素材范围、单次 / 分块流程、来源校验与副本落盘说明 |
-| [`docs/inline-ghost-completion-proposal.md`](docs/inline-ghost-completion-proposal.md) | 写作内联幽灵文字补全（类 Copilot）想法与方案：三层能力、剧情记忆、文风卡、反馈闭环、接入点与实施顺序（**待拍板，未实现**） |
+| [`docs/inline-ghost-completion-proposal.md`](docs/inline-ghost-completion-proposal.md) | 写作内联幽灵文字补全（类 Copilot）方案：三层能力、剧情记忆、文风卡、反馈闭环、接入点与实施顺序（已拍板四项规则；L0/L1 尚未实现） |
+| [`docs/inline-ghost-eval-report.md`](docs/inline-ghost-eval-report.md) | 内联幽灵文字第 0 步离线回放实测报告：精确命中 / 匿名盲评 / L0 词库探针 / 免费档稳定性与局限 |
 | [`docs/m2-ai-options-cost.md`](docs/m2-ai-options-cost.md) | M2 AI 方案与费用决策（BYOK、免费额度、额度查询、动态服务商配置） |
 | [`docs/proofread-and-fee-meter.md`](docs/proofread-and-fee-meter.md) | 稿费激励卡片、常见错字词表与人物纠错判定规则说明 |
 | [`docs/ai-node-completion-feasibility.md`](docs/ai-node-completion-feasibility.md) | 节点完成度自动判定的算法 / 大模型可行性分析 |

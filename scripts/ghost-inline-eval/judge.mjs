@@ -270,38 +270,56 @@ async function main() {
       contextTail: ctx || '（前文缺失）',
       candidates: plan.candidates,
     })
-    try {
-      const r = await callChat(ai, messages, {
-        temperature: args.temperature,
-        maxTokens: args.maxTokens,
-        retries: args.retries,
-        timeoutMs: args.timeoutMs,
-      })
-      const parsed = extractJson(r.content)
-      const byId = new Map(plan.candidates.map((c) => [c.id, c]))
-      const scores = (parsed.scores || [])
-        .map((s) => {
-          const c = byId.get(String(s.id || '').trim().toUpperCase())
-          if (!c) return null
-          return {
-            cutId: plan.cut.id,
-            label: c.id,
-            group: c.group,
-            text: c.text,
-            coherence: num(s.coherence),
-            styleFit: num(s.styleFit),
-            consistency: num(s.consistency),
-            accept: num(s.accept),
-            reason: String(s.reason || '').slice(0, 80),
-          }
+    // 单个切点解析失败或评分条数不全时，只重试该切点，不中止整轮；仅鉴权/余额类错误才中止
+    let done = false
+    let lastReason = ''
+    for (let attempt = 1; attempt <= 3 && !done && !fatal; attempt++) {
+      try {
+        const r = await callChat(ai, messages, {
+          temperature: args.temperature,
+          maxTokens: args.maxTokens,
+          retries: args.retries,
+          timeoutMs: args.timeoutMs,
         })
-        .filter(Boolean)
-      results.push(...scores)
-      console.log(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 已评 ${scores.length} 条（${r.latencyMs}ms）`)
-    } catch (err) {
-      fatal = String(err.message || err)
-      console.error(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 失败：${fatal}`)
+        const parsed = extractJson(r.content)
+        const byId = new Map(plan.candidates.map((c) => [c.id, c]))
+        const scores = (parsed.scores || [])
+          .map((s) => {
+            const c = byId.get(String(s.id || '').trim().toUpperCase())
+            if (!c) return null
+            return {
+              cutId: plan.cut.id,
+              label: c.id,
+              group: c.group,
+              text: c.text,
+              coherence: num(s.coherence),
+              styleFit: num(s.styleFit),
+              consistency: num(s.consistency),
+              accept: num(s.accept),
+              reason: String(s.reason || '').slice(0, 80),
+            }
+          })
+          .filter(Boolean)
+        if (scores.length < plan.candidates.length) {
+          throw new Error(`评分条数不全：${scores.length}/${plan.candidates.length}`)
+        }
+        results.push(...scores)
+        console.log(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 已评 ${scores.length} 条（${r.latencyMs}ms）`)
+        done = true
+      } catch (err) {
+        if (err && err.fatal) {
+          fatal = String(err.message || err)
+          console.error(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 失败：${fatal}`)
+          break
+        }
+        lastReason = String(err?.message || err)
+        if (attempt < 3) {
+          console.log(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 第 ${attempt} 次判分无效（${lastReason.slice(0, 60)}），重试`)
+          await sleep(1500 * attempt)
+        }
+      }
     }
+    if (!done && !fatal) console.error(`  [${pi + 1}/${plans.length}] 切点 ${plan.cut.id} 连续 3 次判分无效，已跳过：${lastReason.slice(0, 80)}`)
   }
 
   // 只保留四组评分都完整的切点，保证配对可比
